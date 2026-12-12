@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>AGE OF CHAINS — Crypto Civilizations RTS</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Game Canvas -->
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Top AoE2-style Resource & Age Bar -->
+      <div id="top-bar" class="hidden">
+        <div class="res-group">
+          <div class="res-item" title="Hype (Food) — Gathered from Airdrop Bushes & Farms. Used to hire Devs & Community.">
+            <span class="res-icon res-hype">🔥</span>
+            <span class="res-label">HYPE</span>
+            <span id="res-hype" class="res-val">200</span>
+          </div>
+          <div class="res-item" title="Code (Wood) — Chopped from Open-Source Forests. Used for Buildings & Ranged Units.">
+            <span class="res-icon res-code">🌲</span>
+            <span class="res-label">CODE</span>
+            <span id="res-code" class="res-val">200</span>
+          </div>
+          <div class="res-item" title="TVL (Gold) — Mined from Liquidity Veins. Used for Elite Units, Heroes & Age-Ups.">
+            <span class="res-icon res-tvl">◈</span>
+            <span class="res-label">TVL</span>
+            <span id="res-tvl" class="res-val">150</span>
+          </div>
+          <div class="res-item" title="Compute (Stone) — Quarried from Validator Rocks. Used for Towers, Walls & Castles.">
+            <span class="res-icon res-compute">⬡</span>
+            <span class="res-label">COMPUTE</span>
+            <span id="res-compute" class="res-val">100</span>
+          </div>
+          <div class="res-item res-pop" title="Population / Node Capacity — Build Nodes (Houses) to increase capacity.">
+            <span class="res-icon">👥</span>
+            <span id="res-pop" class="res-val">6 / 15</span>
+          </div>
+        </div>
+
+        <div class="age-center">
+          <span id="civ-emblem" class="civ-emblem">Ξ</span>
+          <div class="age-info">
+            <span id="civ-name-hud" class="civ-name-hud">ETHEREUM</span>
+            <span id="age-name" class="age-badge">I · WHITEPAPER AGE</span>
+          </div>
+          <span id="game-clock" class="game-clock">00:00</span>
+        </div>
+
+        <div class="top-actions">
+          <button id="btn-idle-dev" class="top-btn" title="Cycle Idle Protocol Devs (Tab)">
+            Idle Devs: <span id="idle-dev-count">0</span>
+          </button>
+          <button id="btn-roster" class="top-btn" title="Character Roster & Fight Scores (R)">⚔ Roster</button>
+          <button id="btn-story-log" class="top-btn" title="Story Arc & Objectives (J)">📜 Story</button>
+          <button id="btn-sound" class="top-btn" title="Toggle Sound Effects">🔊</button>
+          <button id="btn-speed" class="top-btn" title="Game Speed">1x</button>
+          <button id="btn-pause" class="top-btn" title="Pause (P)">⏸</button>
+          <button id="btn-menu" class="top-btn" title="Main Menu">☰</button>
+        </div>
+      </div>
+
+      <!-- Right-side Floating Scoreboard & Objectives -->
+      <div id="right-overlays" class="hidden">
+        <div id="objective-box" class="floating-panel">
+          <div class="panel-header">
+            <span id="arc-title-mini">SKIRMISH</span>
+            <span id="arc-chapter-mini" class="chapter-pill">LIVE</span>
+          </div>
+          <ul id="objective-list"></ul>
+        </div>
+
+        <div id="scoreboard-box" class="floating-panel">
+          <div class="panel-header">
+            <span>⚔ FIGHT & EMPIRE SCORE</span>
+          </div>
+          <div id="scoreboard-rows"></div>
+        </div>
+      </div>
+
+      <!-- Story Dialogue Banner (Non-blocking or Cinematic Beat) -->
+      <div id="story-banner" class="hidden">
+        <div class="story-portrait" id="story-portrait">Ξ</div>
+        <div class="story-body">
+          <div class="story-speaker-row">
+            <span id="story-speaker" class="story-speaker">Vitalik the Architect</span>
+            <span id="story-role" class="story-role">Ethereum Hero</span>
+          </div>
+          <p id="story-text" class="story-text"></p>
+        </div>
+        <button id="story-dismiss" class="story-dismiss">Continue →</button>
+      </div>
+
+      <!-- Event / Kill Feed -->
+      <div id="event-feed" class="hidden"></div>
+
+      <!-- Bottom Classic AoE2 3-Panel Command Bar -->
+      <div id="bottom-hud" class="hidden">
+        <!-- Left: Command Grid (Build / Train / Tech / Orders) -->
+        <div id="cmd-panel" class="hud-panel">
+          <div class="panel-title-bar">
+            <span id="cmd-panel-title">COMMANDS</span>
+            <span id="cmd-hotkey-hint" class="hotkey-hint">Right-click: Act · Drag: Box Select · A: Attack-Move</span>
+          </div>
+          <div id="cmd-grid" class="cmd-grid"></div>
+        </div>
+
+        <!-- Center: Selected Character / Unit / Building Inspector -->
+        <div id="inspector-panel" class="hud-panel">
+          <div id="inspector-content" class="inspector-content">
+            <div class="inspector-empty">
+              Select a character or building to inspect their stats, Fight Score, and skills.
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Isometric Minimap -->
+        <div id="minimap-panel" class="hud-panel">
+          <canvas id="minimap-canvas" width="220" height="150"></canvas>
+          <div class="minimap-footer">
+            <span id="minimap-hint">Click/Drag to Pan</span>
+            <button id="btn-center-hq" class="mini-btn" title="Center on Founder HQ (Space)">HQ</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Character Roster Modal -->
+      <div id="roster-modal" class="modal hidden">
+        <div class="modal-card modal-wide">
+          <div class="modal-header">
+            <h2>⚔ INDIVIDUAL CHARACTERS & FIGHT SCORES</h2>
+            <button class="modal-close" data-close="roster-modal">✕</button>
+          </div>
+          <div id="roster-body" class="roster-body"></div>
+        </div>
+      </div>
+
+      <!-- Story Log Modal -->
+      <div id="story-modal" class="modal hidden">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2 id="story-modal-title">📜 STORY ARC CHRONICLE</h2>
+            <button class="modal-close" data-close="story-modal">✕</button>
+          </div>
+          <div id="story-modal-body" class="story-modal-body"></div>
+        </div>
+      </div>
+
+      <!-- Victory / Defeat Overlay -->
+      <div id="endgame-modal" class="modal hidden">
+        <div class="modal-card endgame-card">
+          <div id="endgame-badge" class="endgame-badge">🏆</div>
+          <h1 id="endgame-title">VICTORY</h1>
+          <p id="endgame-subtitle"></p>
+          <div id="endgame-stats" class="endgame-stats"></div>
+          <div class="endgame-actions">
+            <button id="btn-play-again" class="primary-btn">Play Again</button>
+            <button id="btn-back-lobby" class="secondary-btn">Return to War Room</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Start / Campaign & Civilization Selection Screen -->
+      <div id="start-screen">
+        <div class="start-bg-pattern"></div>
+        <div class="start-container">
+          <header class="start-header">
+            <div class="start-crest">⚔ AGE OF CHAINS ⚔</div>
+            <p class="start-tagline">
+              Real-Time Strategy of Crypto Civilizations · Individual Heroes & Characters · Story Arcs · Fight Scores
+            </p>
+          </header>
+
+          <div class="mode-tabs">
+            <button class="mode-tab active" data-mode="campaign">📜 STORY ARCS (CAMPAIGN)</button>
+            <button class="mode-tab" data-mode="skirmish">⚔ FREE SKIRMISH (SANDBOX)</button>
+          </div>
+
+          <!-- Campaign Mode Panel -->
+          <div id="panel-campaign" class="mode-panel">
+            <div id="campaign-grid" class="campaign-grid"></div>
+            <div class="start-footer-bar">
+              <div class="difficulty-picker">
+                <span>DIFFICULTY:</span>
+                <button class="diff-btn" data-diff="testnet">Testnet (Chill)</button>
+                <button class="diff-btn active" data-diff="mainnet">Mainnet (Standard)</button>
+                <button class="diff-btn" data-diff="bear">Bear Market (Brutal)</button>
+              </div>
+              <button id="btn-launch-campaign" class="launch-btn">LAUNCH STORY ARC ⚔</button>
+            </div>
+          </div>
+
+          <!-- Skirmish Mode Panel -->
+          <div id="panel-skirmish" class="mode-panel hidden">
+            <div class="skirmish-section-title">CHOOSE YOUR BLOCKCHAIN CIVILIZATION</div>
+            <div id="civ-grid" class="civ-grid"></div>
+
+            <div class="skirmish-options-row">
+              <div class="opt-group">
+                <label>OPPONENT CHAIN</label>
+                <select id="select-enemy-civ"></select>
+              </div>
+              <div class="opt-group">
+                <label>BATTLE SIZE</label>
+                <select id="select-enemy-count">
+                  <option value="1">1v1 Duel</option>
+                  <option value="2">1v2 Protocol War</option>
+                </select>
+              </div>
+              <div class="opt-group">
+                <label>DIFFICULTY</label>
+                <select id="select-skirmish-diff">
+                  <option value="testnet">Testnet (Chill)</option>
+                  <option value="mainnet" selected>Mainnet (Standard)</option>
+                  <option value="bear">Bear Market (Brutal)</option>
+                </select>
+              </div>
+              <button id="btn-launch-skirmish" class="launch-btn">START SKIRMISH ⚔</button>
+            </div>
+          </div>
+
+          <div class="controls-strip">
+            <span><b>Left-Click / Drag:</b> Select Units</span>
+            <span><b>Right-Click:</b> Move / Gather / Build / Attack</span>
+            <span><b>WASD / Arrows:</b> Pan Camera</span>
+            <span><b>Scroll:</b> Zoom</span>
+            <span><b>A + Click:</b> Attack-Move</span>
+            <span><b>1-4:</b> Control Groups</span>
+            <span><b>Space:</b> Center HQ</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
