@@ -28,9 +28,15 @@ export class IsoRenderer {
   private mctx: CanvasRenderingContext2D;
   public sprites: SpriteBank;
 
-  // Offscreen smooth Fog-of-War canvas for bilinear cloud-feathered AoE2 shroud
+  // Offscreen smooth Fog-of-War & cached Minimap Terrain canvases for 60fps on 140x140 giant maps!
   private fogCanvas: HTMLCanvasElement;
   private fogCtx: CanvasRenderingContext2D;
+  private fogImgData: ImageData | null = null;
+  private lastFogVersion = -1;
+
+  private miniTerrainCanvas: HTMLCanvasElement;
+  private miniTerrainCtx: CanvasRenderingContext2D;
+  private lastMiniFogVersion = -1;
 
   constructor(canvas: HTMLCanvasElement, minimapCanvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -43,6 +49,11 @@ export class IsoRenderer {
     this.fogCanvas.width = 64;
     this.fogCanvas.height = 64;
     this.fogCtx = this.fogCanvas.getContext('2d')!;
+
+    this.miniTerrainCanvas = document.createElement('canvas');
+    this.miniTerrainCanvas.width = minimapCanvas.width;
+    this.miniTerrainCanvas.height = minimapCanvas.height;
+    this.miniTerrainCtx = this.miniTerrainCanvas.getContext('2d')!;
   }
 
   public worldToIso(wx: number, wy: number): { ix: number; iy: number } {
@@ -419,25 +430,27 @@ export class IsoRenderer {
     if (this.fogCanvas.width !== N || this.fogCanvas.height !== N) {
       this.fogCanvas.width = N;
       this.fogCanvas.height = N;
+      this.fogImgData = this.fogCtx.createImageData(N, N);
+      this.lastFogVersion = -1;
     }
-    const imgData = this.fogCtx.createImageData(N, N);
-    const data = imgData.data;
-    for (let i = 0; i < N * N; i++) {
-      const fv = engine.fog[i];
-      const idx = i * 4;
-      data[idx] = 4;
-      data[idx + 1] = 6;
-      data[idx + 2] = 9;
-      // 0 = solid black unexplored, 1 = classic AoE2 48% dark shroud, 2 = fully lit
-      data[idx + 3] = fv === 0 ? 255 : fv === 1 ? 128 : 0;
+    if (this.lastFogVersion !== engine.fogVersion && this.fogImgData) {
+      this.lastFogVersion = engine.fogVersion;
+      const data = this.fogImgData.data;
+      for (let i = 0; i < N * N; i++) {
+        const fv = engine.fog[i];
+        const idx = i * 4;
+        data[idx] = 4;
+        data[idx + 1] = 6;
+        data[idx + 2] = 9;
+        data[idx + 3] = fv === 0 ? 255 : fv === 1 ? 128 : 0;
+      }
+      this.fogCtx.putImageData(this.fogImgData, 0, 0);
     }
-    this.fogCtx.putImageData(imgData, 0, 0);
 
     // Transform the N×N fog texture directly into isometric world space with smooth bilinear filtering!
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    // Affine matrix mapping (tx, ty) -> ((tx - ty)*TILE_W/2, (tx + ty)*TILE_H/2)
     ctx.transform(TILE_W / 2, TILE_H / 2, -TILE_W / 2, TILE_H / 2, 0, 0);
     ctx.drawImage(this.fogCanvas, 0, 0, N, N);
     ctx.restore();
@@ -756,42 +769,46 @@ export class IsoRenderer {
     const mctx = this.mctx;
     const W = this.minimapCanvas.width;
     const H = this.minimapCanvas.height;
-
-    // Classic AoE2 Deep Black Minimap with Diamond Terrain
-    mctx.fillStyle = '#05070a';
-    mctx.fillRect(0, 0, W, H);
-
     const N = engine.mapSize;
+
     const toMini = (wx: number, wy: number) => ({
       mx: W / 2 + ((wx - wy) / N) * (W * 0.47),
       my: ((wx + wy) / (N * 2)) * (H * 0.94) + H * 0.03,
     });
 
-    for (let y = 0; y < N; y += 1) {
-      for (let x = 0; x < N; x += 1) {
-        const fv = engine.fog[y * N + x];
-        if (fv === 0) continue;
-        const t = engine.terrain[y][x];
-        let col = '#4a6b35';
-        if (t === 'water') col = '#1d4f73';
-        else if (t === 'bridge') col = '#8c7a62';
-        else if (t === 'dirt') col = '#7a6544';
-        else if (t === 'sand') col = '#a89260';
-        if (fv === 1) col = '#253121';
-
-        const { mx, my } = toMini(x, y);
-        mctx.fillStyle = col;
-        mctx.fillRect(mx, my, 3.2, 2.2);
+    // Rebuild cached static terrain minimap ONLY when fog updates (4x/sec instead of 60x/sec!)
+    if (this.lastMiniFogVersion !== engine.fogVersion) {
+      this.lastMiniFogVersion = engine.fogVersion;
+      const tctx = this.miniTerrainCtx;
+      tctx.fillStyle = '#05070a';
+      tctx.fillRect(0, 0, W, H);
+      const step = N > 90 ? 2 : 1;
+      for (let y = 0; y < N; y += step) {
+        for (let x = 0; x < N; x += step) {
+          const fv = engine.fog[y * N + x];
+          if (fv === 0) continue;
+          const t = engine.terrain[y][x];
+          let col = '#4a6b35';
+          if (t === 'water') col = '#1d4f73';
+          else if (t === 'bridge') col = '#9c8668';
+          else if (t === 'dirt') col = '#7a6544';
+          else if (t === 'sand') col = '#a89260';
+          if (fv === 1) col = '#253121';
+          const { mx, my } = toMini(x, y);
+          tctx.fillStyle = col;
+          tctx.fillRect(mx, my, 2.4, 1.8);
+        }
+      }
+      for (const r of engine.resources) {
+        if (r.type !== 'tvl' && r.type !== 'compute') continue;
+        if (engine.fog[r.ty * N + r.tx] === 0) continue;
+        const { mx, my } = toMini(r.tx, r.ty);
+        tctx.fillStyle = r.type === 'tvl' ? '#facc15' : '#d1d5db';
+        tctx.fillRect(mx - 1, my - 1, 2.2, 2.2);
       }
     }
 
-    for (const r of engine.resources) {
-      if (r.type !== 'tvl' && r.type !== 'compute') continue;
-      if (engine.fog[r.ty * N + r.tx] === 0) continue;
-      const { mx, my } = toMini(r.tx, r.ty);
-      mctx.fillStyle = r.type === 'tvl' ? '#facc15' : '#d1d5db';
-      mctx.fillRect(mx - 1, my - 1, 2.5, 2.5);
-    }
+    mctx.drawImage(this.miniTerrainCanvas, 0, 0);
 
     for (const b of engine.buildings) {
       const cx = b.tx + b.size / 2;

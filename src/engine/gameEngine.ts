@@ -47,6 +47,7 @@ export class GameEngine {
   public elevation: number[][] = [];
   public landmarks: MapLandmark[] = [];
   public fog: Uint8Array; // 0 = unexplored, 1 = explored, 2 = active vision
+  public fogVersion = 1;
 
   public players: PlayerState[] = [];
   public units: UnitEntity[] = [];
@@ -1669,8 +1670,9 @@ export class GameEngine {
       if (u.playerId === 0) reveal(u.x, u.y, u.sight);
     }
     for (const b of this.buildings) {
-      if (b.playerId === 0) reveal(b.tx + b.size / 2, b.ty + b.size / 2, b.sight);
+      if (b.playerId === 0) reveal(b.tx + b.size / 2, b.ty + b.size / 2, b.sight + 2);
     }
+    this.fogVersion++;
   }
 
   private updateScores() {

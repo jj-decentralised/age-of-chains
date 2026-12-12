@@ -278,7 +278,7 @@ canvas.addEventListener(
     if (!engine) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    cam.zoom = Math.max(0.55, Math.min(1.65, cam.zoom * factor));
+    cam.zoom = Math.max(0.38, Math.min(1.65, cam.zoom * factor));
   },
   { passive: false },
 );
@@ -380,7 +380,7 @@ function loop(now: number) {
 
   if (engine) {
     // Camera keyboard panning
-    const panSpd = (560 / cam.zoom) * dt;
+    const panSpd = (780 / cam.zoom) * dt;
     if (keys.has('arrowleft') || keys.has('a') && engine.getSelectedUnits().length === 0) cam.x -= panSpd;
     if (keys.has('arrowright') || keys.has('d')) cam.x += panSpd;
     if (keys.has('arrowup') || keys.has('w')) cam.y -= panSpd;
