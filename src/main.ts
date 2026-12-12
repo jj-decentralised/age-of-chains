@@ -9,7 +9,7 @@ import { GameHUD } from './ui/hud';
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
 const renderer = new IsoRenderer(canvas, minimapCanvas);
-const hud = new GameHUD(renderer.atlas);
+const hud = new GameHUD(renderer.sprites);
 
 let engine: GameEngine | null = null;
 let lastConfig: GameConfig | null = null;
@@ -44,7 +44,7 @@ function startGame(cfg: GameConfig) {
   engine.onGameOver = (winnerTeam, reason) => hud.showEndgame(engine!, winnerTeam, reason);
 
   const startPos = engine.getHumanStartPos();
-  cam.zoom = 1.0;
+  cam.zoom = 1.18;
   centerCameraOn(startPos.x, startPos.y);
   hud.showGameHUD(engine);
 

@@ -1,11 +1,11 @@
 import { CIVILIZATIONS } from '../data/civilizations';
 import { BUILDING_STATS } from '../data/unitsAndBuildings';
 import { BuildingEntity, ResourceNode, UnitEntity } from '../types';
-import { MuseumArtAtlas } from './artAtlas';
 import { GameEngine } from './gameEngine';
+import { SpriteBank } from './spriteLoader';
 
-export const TILE_W = 64;
-export const TILE_H = 32;
+export const TILE_W = 72;
+export const TILE_H = 36;
 
 export interface Camera {
   x: number;
@@ -26,16 +26,23 @@ export class IsoRenderer {
   private ctx: CanvasRenderingContext2D;
   private minimapCanvas: HTMLCanvasElement;
   private mctx: CanvasRenderingContext2D;
-  public atlas: MuseumArtAtlas;
-  private parchmentPat: CanvasPattern | null = null;
+  public sprites: SpriteBank;
+
+  // Offscreen smooth Fog-of-War canvas for bilinear cloud-feathered AoE2 shroud
+  private fogCanvas: HTMLCanvasElement;
+  private fogCtx: CanvasRenderingContext2D;
 
   constructor(canvas: HTMLCanvasElement, minimapCanvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
     this.minimapCanvas = minimapCanvas;
     this.mctx = minimapCanvas.getContext('2d')!;
-    this.atlas = new MuseumArtAtlas();
-    this.parchmentPat = this.ctx.createPattern(this.atlas.parchmentPattern, 'repeat');
+    this.sprites = new SpriteBank(this.ctx);
+
+    this.fogCanvas = document.createElement('canvas');
+    this.fogCanvas.width = 64;
+    this.fogCanvas.height = 64;
+    this.fogCtx = this.fogCanvas.getContext('2d')!;
   }
 
   public worldToIso(wx: number, wy: number): { ix: number; iy: number } {
@@ -71,90 +78,116 @@ export class IsoRenderer {
     const W = this.canvas.width;
     const H = this.canvas.height;
 
+    // Deep AoE2 unexplored map void
+    ctx.fillStyle = '#050608';
+    ctx.fillRect(0, 0, W, H);
+
     ctx.save();
     ctx.translate(W / 2, H / 2);
     ctx.scale(cam.zoom, cam.zoom);
     ctx.translate(-cam.x, -cam.y);
 
-    // 1. Aged Portolan Vellum Background (World-Space Fog of War!)
     const tl = this.screenToWorld(0, 0, cam);
     const tr = this.screenToWorld(W, 0, cam);
     const bl = this.screenToWorld(0, H, cam);
     const br = this.screenToWorld(W, H, cam);
-
-    const viewW = W / cam.zoom + 64;
-    const viewH = H / cam.zoom + 64;
-    if (this.parchmentPat) {
-      ctx.fillStyle = this.parchmentPat;
-      ctx.fillRect(cam.x - viewW / 2, cam.y - viewH / 2, viewW, viewH);
-    } else {
-      ctx.fillStyle = '#c8b288';
-      ctx.fillRect(cam.x - viewW / 2, cam.y - viewH / 2, viewW, viewH);
-    }
 
     const minX = Math.max(0, Math.floor(Math.min(tl.wx, tr.wx, bl.wx, br.wx)) - 3);
     const maxX = Math.min(engine.mapSize - 1, Math.ceil(Math.max(tl.wx, tr.wx, bl.wx, br.wx)) + 3);
     const minY = Math.max(0, Math.floor(Math.min(tl.wy, tr.wy, bl.wy, br.wy)) - 3);
     const maxY = Math.min(engine.mapSize - 1, Math.ceil(Math.max(tl.wy, tr.wy, bl.wy, br.wy)) + 3);
 
-    // 2. Draw Painted Isometric Terrain Tiles
+    // 1. Seamless Continuous AoE2 Meadow Grass clipped to the diamond world map (ZERO tile gridlines!)
+    const N = engine.mapSize;
+    const topC = this.worldToIso(0, 0);
+    const rightC = this.worldToIso(N, 0);
+    const botC = this.worldToIso(N, N);
+    const leftC = this.worldToIso(0, N);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(topC.ix, topC.iy);
+    ctx.lineTo(rightC.ix, rightC.iy);
+    ctx.lineTo(botC.ix, botC.iy);
+    ctx.lineTo(leftC.ix, leftC.iy);
+    ctx.closePath();
+    ctx.clip();
+
+    if (this.sprites.grassPattern) {
+      ctx.fillStyle = this.sprites.grassPattern;
+      const viewW = W / cam.zoom + 120;
+      const viewH = H / cam.zoom + 120;
+      ctx.fillRect(cam.x - viewW / 2, cam.y - viewH / 2, viewW, viewH);
+    } else {
+      ctx.fillStyle = '#536e38';
+      ctx.fillRect(leftC.ix, topC.iy, rightC.ix - leftC.ix, botC.iy - topC.iy);
+    }
+
+    // 2. Organic Blended Terrain Features (Dirt Plazas, Sandbanks, Shimmering River, Stone Bridges)
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
-        const fogVal = engine.fog[y * engine.mapSize + x];
+        const fogVal = engine.fog[y * N + x];
         if (fogVal === 0) continue;
-
-        const { ix, iy } = this.worldToIso(x, y);
         const t = engine.terrain[y][x];
-        const tileImg = this.atlas.getTerrainTile(t, x, y);
-        ctx.drawImage(tileImg, ix - TILE_W / 2 - 1, iy - 1, TILE_W + 2, TILE_H + 2);
+        if (t === 'grass') continue;
 
-        // Animated shimmer glints on river tiles
-        if (t === 'water' && fogVal === 2) {
-          const glint = Math.sin(engine.elapsed * 2.4 + x * 1.1 + y * 0.8);
-          if (glint > 0.55) {
-            ctx.strokeStyle = `rgba(220, 245, 255, ${(glint - 0.55) * 0.9})`;
+        const { ix, iy } = this.worldToIso(x + 0.5, y + 0.5);
+        if (t === 'dirt') {
+          const g = ctx.createRadialGradient(ix, iy, 4, ix, iy, TILE_W * 0.72);
+          g.addColorStop(0, 'rgba(138, 114, 76, 0.72)');
+          g.addColorStop(0.65, 'rgba(128, 106, 70, 0.42)');
+          g.addColorStop(1, 'rgba(128, 106, 70, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.ellipse(ix, iy, TILE_W * 0.72, TILE_H * 0.78, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (t === 'sand') {
+          const g = ctx.createRadialGradient(ix, iy, 4, ix, iy, TILE_W * 0.72);
+          g.addColorStop(0, 'rgba(196, 174, 128, 0.78)');
+          g.addColorStop(0.7, 'rgba(182, 160, 112, 0.4)');
+          g.addColorStop(1, 'rgba(182, 160, 112, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.ellipse(ix, iy, TILE_W * 0.72, TILE_H * 0.75, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (t === 'water') {
+          const wave = Math.sin(engine.elapsed * 2.0 + x * 0.8 + y * 0.6) * 5;
+          const g = ctx.createRadialGradient(ix, iy, 6, ix, iy, TILE_W * 0.78);
+          g.addColorStop(0, `rgba(${26 + wave}, ${74 + wave}, ${106 + wave}, 0.96)`);
+          g.addColorStop(0.75, `rgba(${22 + wave}, ${64 + wave}, ${94 + wave}, 0.88)`);
+          g.addColorStop(1, 'rgba(30, 74, 102, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.ellipse(ix, iy, TILE_W * 0.78, TILE_H * 0.85, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Subtle AoE2 sunlit water ripple
+          if (Math.sin(engine.elapsed * 2.5 + x * 1.7 + y) > 0.65) {
+            ctx.strokeStyle = 'rgba(200, 236, 250, 0.36)';
             ctx.lineWidth = 1.2;
             ctx.beginPath();
-            ctx.moveTo(ix - 7, iy + TILE_H * 0.5);
-            ctx.quadraticCurveTo(ix, iy + TILE_H * 0.44, ix + 7, iy + TILE_H * 0.5);
+            ctx.moveTo(ix - 10, iy);
+            ctx.quadraticCurveTo(ix, iy - 2.5, ix + 10, iy);
             ctx.stroke();
           }
-        }
-
-        // Warm sepia shadow over explored-but-unwatched territory
-        if (fogVal === 1) {
+        } else if (t === 'bridge') {
+          const p = this.worldToIso(x, y);
           ctx.beginPath();
-          ctx.moveTo(ix, iy);
-          ctx.lineTo(ix + TILE_W / 2, iy + TILE_H / 2);
-          ctx.lineTo(ix, iy + TILE_H);
-          ctx.lineTo(ix - TILE_W / 2, iy + TILE_H / 2);
+          ctx.moveTo(p.ix, p.iy);
+          ctx.lineTo(p.ix + TILE_W / 2, p.iy + TILE_H / 2);
+          ctx.lineTo(p.ix, p.iy + TILE_H);
+          ctx.lineTo(p.ix - TILE_W / 2, p.iy + TILE_H / 2);
           ctx.closePath();
-          ctx.fillStyle = 'rgba(42, 30, 16, 0.46)';
+          ctx.fillStyle = '#8d7b62';
           ctx.fill();
+          ctx.strokeStyle = 'rgba(54, 42, 28, 0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
         }
       }
     }
 
-    // 3. Soft sepia-ink frontier outline where explored map meets Portolan parchment
-    for (let y = minY; y <= maxY; y++) {
-      for (let x = minX; x <= maxX; x++) {
-        if (engine.fog[y * engine.mapSize + x] === 0) continue;
-        const hasUnexploredNeighbor =
-          (x > 0 && engine.fog[y * engine.mapSize + (x - 1)] === 0) ||
-          (x < engine.mapSize - 1 && engine.fog[y * engine.mapSize + (x + 1)] === 0) ||
-          (y > 0 && engine.fog[(y - 1) * engine.mapSize + x] === 0) ||
-          (y < engine.mapSize - 1 && engine.fog[(y + 1) * engine.mapSize + x] === 0);
-        if (hasUnexploredNeighbor) {
-          const { ix, iy } = this.worldToIso(x, y);
-          ctx.fillStyle = 'rgba(182, 152, 102, 0.28)';
-          ctx.beginPath();
-          ctx.ellipse(ix, iy + TILE_H / 2, TILE_W * 0.46, TILE_H * 0.46, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-
-    // 4. Move/Attack click marker
+    // 3. Move/Attack click marker
     if (engine.moveMarker) {
       const m = engine.moveMarker;
       const { ix, iy } = this.worldToIso(m.x, m.y);
@@ -169,13 +202,13 @@ export class IsoRenderer {
       ctx.restore();
     }
 
-    // 5. Depth-sorted world objects (Resources, Buildings, Units)
+    // 4. Depth-Sorted World Entities (Trees, Mines, Buildings, Units)
     type DrawItem = { depth: number; draw: () => void };
     const drawList: DrawItem[] = [];
 
     for (const r of engine.resources) {
-      if (r.tx < minX - 1 || r.tx > maxX + 1 || r.ty < minY - 1 || r.ty > maxY + 1) continue;
-      const fogVal = engine.fog[r.ty * engine.mapSize + r.tx];
+      if (r.tx < minX - 2 || r.tx > maxX + 2 || r.ty < minY - 2 || r.ty > maxY + 2) continue;
+      const fogVal = engine.fog[r.ty * N + r.tx];
       if (fogVal === 0) continue;
       drawList.push({
         depth: r.tx + r.ty + 0.5,
@@ -184,14 +217,10 @@ export class IsoRenderer {
     }
 
     for (const b of engine.buildings) {
-      const cx = Math.floor(b.tx + b.size / 2);
-      const cy = Math.floor(b.ty + b.size / 2);
-      if (b.tx + b.size < minX - 2 || b.tx > maxX + 2 || b.ty + b.size < minY - 2 || b.ty > maxY + 2) continue;
-      const fogVal =
-        engine.fog[
-          Math.min(engine.mapSize - 1, Math.max(0, cy)) * engine.mapSize +
-            Math.min(engine.mapSize - 1, Math.max(0, cx))
-        ];
+      const cx = Math.min(N - 1, Math.max(0, Math.floor(b.tx + b.size / 2)));
+      const cy = Math.min(N - 1, Math.max(0, Math.floor(b.ty + b.size / 2)));
+      if (b.tx + b.size < minX - 3 || b.tx > maxX + 3 || b.ty + b.size < minY - 3 || b.ty > maxY + 3) continue;
+      const fogVal = engine.fog[cy * N + cx];
       if (fogVal === 0 && b.playerId !== 0) continue;
       drawList.push({
         depth: b.tx + b.ty + b.size,
@@ -201,12 +230,12 @@ export class IsoRenderer {
 
     for (const u of engine.units) {
       if (u.x < minX - 2 || u.x > maxX + 2 || u.y < minY - 2 || u.y > maxY + 2) continue;
-      const fx = Math.min(engine.mapSize - 1, Math.max(0, Math.floor(u.x)));
-      const fy = Math.min(engine.mapSize - 1, Math.max(0, Math.floor(u.y)));
-      const fogVal = engine.fog[fy * engine.mapSize + fx];
+      const fx = Math.min(N - 1, Math.max(0, Math.floor(u.x)));
+      const fy = Math.min(N - 1, Math.max(0, Math.floor(u.y)));
+      const fogVal = engine.fog[fy * N + fx];
       if (u.playerId !== 0 && fogVal < 2) continue;
       drawList.push({
-        depth: u.x + u.y + 0.4,
+        depth: u.x + u.y + 0.45,
         draw: () => this.drawUnit(ctx, u, engine.elapsed),
       });
     }
@@ -214,31 +243,30 @@ export class IsoRenderer {
     drawList.sort((a, b) => a.depth - b.depth);
     for (const item of drawList) item.draw();
 
-    // 6. Projectiles with Parabolic Arcs
+    // 5. Projectiles (Parabolic AoE2 Arrows & Flaming Mangonel Boulders)
     for (const p of engine.projectiles) {
       const { ix, iy } = this.worldToIso(p.x, p.y);
       const totalD = Math.max(0.1, Math.hypot(p.targetX - p.startX, p.targetY - p.startY));
       const remD = Math.hypot(p.targetX - p.x, p.targetY - p.y);
       const frac = 1 - Math.min(1, remD / totalD);
-      const arcH = Math.sin(frac * Math.PI) * (p.style === 'boulder' ? 42 : 20);
+      const arcH = Math.sin(frac * Math.PI) * (p.style === 'boulder' ? 46 : 22);
 
       ctx.save();
       if (p.style === 'boulder') {
-        // Flaming siege boulder
         ctx.fillStyle = '#f97316';
         ctx.beginPath();
-        ctx.arc(ix, iy - 10 - arcH, 8, 0, Math.PI * 2);
+        ctx.arc(ix, iy - 10 - arcH, 7.5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#57534e';
+        ctx.fillStyle = '#44403c';
         ctx.beginPath();
-        ctx.arc(ix, iy - 10 - arcH, 5.5, 0, Math.PI * 2);
+        ctx.arc(ix, iy - 10 - arcH, 5, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.style === 'orb') {
         ctx.fillStyle = p.color;
         ctx.shadowColor = p.color;
-        ctx.shadowBlur = 12;
+        ctx.shadowBlur = 10;
         ctx.beginPath();
-        ctx.arc(ix, iy - 14 - arcH * 0.5, 4.8, 0, Math.PI * 2);
+        ctx.arc(ix, iy - 16 - arcH * 0.5, 4.5, 0, Math.PI * 2);
         ctx.fill();
       } else {
         const dx = p.targetX - p.startX;
@@ -248,20 +276,19 @@ export class IsoRenderer {
         const ang = Math.atan2(isoDy, isoDx);
         ctx.translate(ix, iy - 14 - arcH);
         ctx.rotate(ang);
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#fef3c7';
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
         ctx.moveTo(-8, 0);
         ctx.lineTo(8, 0);
         ctx.stroke();
-        // Fletching
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(-9, -2, 3, 4);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(-9, -1.8, 3, 3.6);
       }
       ctx.restore();
     }
 
-    // 7. Particles & Shockwave Rings
+    // 6. Particles & Skill Shockwaves
     for (const pt of engine.particles) {
       const { ix, iy } = this.worldToIso(pt.x, pt.y);
       const alpha = Math.max(0, pt.life / pt.maxLife);
@@ -271,7 +298,7 @@ export class IsoRenderer {
         const prog = 1 - alpha;
         const rad = prog * pt.ringMaxRadius * (TILE_W * 0.5);
         ctx.strokeStyle = pt.color;
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.ellipse(ix, iy + TILE_H / 2, rad, rad * 0.5, 0, 0, Math.PI * 2);
         ctx.stroke();
@@ -284,22 +311,25 @@ export class IsoRenderer {
       ctx.restore();
     }
 
-    // 8. Floating Combat / Resource Numbers
+    // 7. Smooth Feathered AoE2 Fog of War Shroud (Soft bilinear edges, ZERO jagged diamond steps!)
+    this.drawSmoothFogOfWar(ctx, engine);
+
+    // 8. Floating Combat / Resource Numbers (drawn above fog)
     for (const ft of engine.floatingTexts) {
       const { ix, iy } = this.worldToIso(ft.x, ft.y);
       const alpha = Math.min(1, ft.life / (ft.maxLife * 0.6));
       ctx.save();
       ctx.globalAlpha = Math.max(0, alpha);
-      ctx.font = ft.bold ? '700 13px Cinzel, serif' : '600 11.5px Inter, sans-serif';
+      ctx.font = ft.bold ? '700 13px Cinzel, serif' : '600 11px Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#140f0a';
+      ctx.fillStyle = '#000';
       ctx.fillText(ft.text, ix + 1, iy - ft.z * 16 + 1);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ix, iy - ft.z * 16);
       ctx.restore();
     }
 
-    // 9. Building Placement Ghost Preview
+    // 9. Building Placement Preview
     if (engine.pendingBuildKind && hoverWorld) {
       const kind = engine.pendingBuildKind;
       const st = BUILDING_STATS[kind];
@@ -308,48 +338,45 @@ export class IsoRenderer {
       const ok = engine.canPlaceBuilding(kind, tx, ty);
       for (let dy = 0; dy < st.size; dy++) {
         for (let dx = 0; dx < st.size; dx++) {
-          const { ix, iy } = this.worldToIso(tx + dx, ty + dy);
+          const p = this.worldToIso(tx + dx, ty + dy);
           ctx.beginPath();
-          ctx.moveTo(ix, iy);
-          ctx.lineTo(ix + TILE_W / 2, iy + TILE_H / 2);
-          ctx.lineTo(ix, iy + TILE_H);
-          ctx.lineTo(ix - TILE_W / 2, iy + TILE_H / 2);
+          ctx.moveTo(p.ix, p.iy);
+          ctx.lineTo(p.ix + TILE_W / 2, p.iy + TILE_H / 2);
+          ctx.lineTo(p.ix, p.iy + TILE_H);
+          ctx.lineTo(p.ix - TILE_W / 2, p.iy + TILE_H / 2);
           ctx.closePath();
-          ctx.fillStyle = ok ? 'rgba(74, 222, 128, 0.35)' : 'rgba(239, 68, 68, 0.42)';
+          ctx.fillStyle = ok ? 'rgba(74, 222, 128, 0.3)' : 'rgba(239, 68, 68, 0.38)';
           ctx.fill();
           ctx.strokeStyle = ok ? '#4ade80' : '#ef4444';
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 1.4;
           ctx.stroke();
         }
       }
-      // Preview ghost building silhouette
-      const center = this.worldToIso(tx + st.size / 2, ty + st.size / 2);
-      const sprite = this.atlas.getBuildingSprite(engine.config.playerCiv, kind);
-      ctx.save();
-      ctx.globalAlpha = 0.65;
-      ctx.drawImage(sprite, center.ix - 80, center.iy + TILE_H / 2 - 116, 160, 150);
-      ctx.restore();
+      const sp = this.sprites.getBuildingSprite(kind);
+      if (sp) {
+        const center = this.worldToIso(tx + st.size / 2, ty + st.size / 2);
+        const w = st.size * 76;
+        const h = w * (sp.height / sp.width);
+        ctx.save();
+        ctx.globalAlpha = 0.65;
+        ctx.drawImage(sp, center.ix - w / 2, center.iy + TILE_H / 2 - h * 0.72, w, h);
+        ctx.restore();
+      }
     }
 
-    ctx.restore();
+    ctx.restore(); // end map clip
+    ctx.restore(); // end camera transform
 
-    // 10. Subtle Warm Manuscript Edge Vignette
-    const vig = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.38, W / 2, H / 2, Math.max(W, H) * 0.72);
-    vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, 'rgba(28, 18, 8, 0.36)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, W, H);
-
-    // 11. Drag Selection Box (Burnished Gold-Green Marquee)
+    // 10. Drag Selection Box (Classic AoE2 crisp white-green marquee)
     if (selBox.active) {
       const rx = Math.min(selBox.startX, selBox.endX);
       const ry = Math.min(selBox.startY, selBox.endY);
       const rw = Math.abs(selBox.endX - selBox.startX);
       const rh = Math.abs(selBox.endY - selBox.startY);
       ctx.save();
-      ctx.fillStyle = 'rgba(230, 194, 110, 0.16)';
-      ctx.strokeStyle = '#ffd97d';
-      ctx.lineWidth = 1.8;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1.4;
       ctx.fillRect(rx, ry, rw, rh);
       ctx.strokeRect(rx, ry, rw, rh);
       ctx.restore();
@@ -358,38 +385,72 @@ export class IsoRenderer {
     this.renderMinimap(engine, cam);
   }
 
+  private drawSmoothFogOfWar(ctx: CanvasRenderingContext2D, engine: GameEngine) {
+    const N = engine.mapSize;
+    if (this.fogCanvas.width !== N || this.fogCanvas.height !== N) {
+      this.fogCanvas.width = N;
+      this.fogCanvas.height = N;
+    }
+    const imgData = this.fogCtx.createImageData(N, N);
+    const data = imgData.data;
+    for (let i = 0; i < N * N; i++) {
+      const fv = engine.fog[i];
+      const idx = i * 4;
+      data[idx] = 4;
+      data[idx + 1] = 6;
+      data[idx + 2] = 9;
+      // 0 = solid black unexplored, 1 = classic AoE2 48% dark shroud, 2 = fully lit
+      data[idx + 3] = fv === 0 ? 255 : fv === 1 ? 128 : 0;
+    }
+    this.fogCtx.putImageData(imgData, 0, 0);
+
+    // Transform the N×N fog texture directly into isometric world space with smooth bilinear filtering!
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    // Affine matrix mapping (tx, ty) -> ((tx - ty)*TILE_W/2, (tx + ty)*TILE_H/2)
+    ctx.transform(TILE_W / 2, TILE_H / 2, -TILE_W / 2, TILE_H / 2, 0, 0);
+    ctx.drawImage(this.fogCanvas, 0, 0, N, N);
+    ctx.restore();
+  }
+
   private drawResource(ctx: CanvasRenderingContext2D, r: ResourceNode, dimmed: boolean, elapsed: number) {
     const { ix, iy } = this.worldToIso(r.tx + 0.5, r.ty + 0.5);
-    const sprite = this.atlas.getResourceSprite(r.type, r.variant);
-    const sway = r.type === 'code' ? Math.sin(elapsed * 1.4 + r.tx * 0.9) * 1.4 : 0;
+    const sp = this.sprites.getResourceSprite(r.type, r.variant);
+    const sway = r.type === 'code' ? Math.sin(elapsed * 1.2 + r.tx * 0.9) * 1.1 : 0;
 
     ctx.save();
-    if (dimmed) ctx.globalAlpha = 0.58;
-    ctx.drawImage(sprite, ix - 32 + sway * 0.4, iy - 46, 64, 70);
+    if (dimmed) ctx.globalAlpha = 0.72;
 
-    // Subtle specular glint on TVL gold ore
-    if (r.type === 'tvl' && !dimmed) {
-      const pulse = Math.sin(elapsed * 3.2 + r.id * 1.7);
-      if (pulse > 0.7) {
-        ctx.fillStyle = `rgba(255, 248, 196, ${(pulse - 0.7) * 3})`;
-        ctx.beginPath();
-        ctx.arc(ix + 4, iy - 2, 2.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    // Realistic AoE2 cast ground shadow (sun from top-left -> shadow to bottom-right)
+    ctx.fillStyle = 'rgba(8, 12, 6, 0.36)';
+    ctx.beginPath();
+    if (r.type === 'code') {
+      ctx.ellipse(ix + 12, iy + 2, 28, 13, 0.08, 0, Math.PI * 2);
+    } else {
+      ctx.ellipse(ix + 6, iy + 4, 24, 11, 0, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    if (sp) {
+      const targetW = r.type === 'code' ? 92 : r.type === 'hype' ? 56 : 70;
+      const targetH = targetW * (sp.height / sp.width);
+      const anchorY = r.type === 'code' ? iy + 12 - targetH : iy + 14 - targetH;
+      ctx.drawImage(sp, ix - targetW / 2 + sway, anchorY, targetW, targetH);
     }
     ctx.restore();
   }
 
   private drawBuilding(ctx: CanvasRenderingContext2D, b: BuildingEntity, dimmed: boolean, elapsed: number) {
+    const civ = CIVILIZATIONS[b.civId];
     const center = this.worldToIso(b.tx + b.size / 2, b.ty + b.size / 2);
     const cx = center.ix;
     const cy = center.iy + TILE_H / 2;
-    const sprite = this.atlas.getBuildingSprite(b.civId, b.kind);
 
     ctx.save();
-    if (dimmed) ctx.globalAlpha = 0.62;
+    if (dimmed) ctx.globalAlpha = 0.78;
 
-    // Selection diamond in burnished gold-emerald
+    // Selection diamond (classic AoE2 crisp white/green ground outline)
     if (b.selected) {
       const rw = b.size * (TILE_W / 2) * 0.98;
       const rh = b.size * (TILE_H / 2) * 0.98;
@@ -399,83 +460,140 @@ export class IsoRenderer {
       ctx.lineTo(cx, cy + rh);
       ctx.lineTo(cx - rw, cy);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(230, 194, 110, 0.14)';
-      ctx.fill();
-      ctx.strokeStyle = '#ffd97d';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
       ctx.stroke();
     }
 
-    // Draw 2x supersampled architectural sprite (clipped vertically during construction!)
-    const drawW = 160;
-    const drawH = 150;
-    if (!b.built) {
-      const visFrac = Math.max(0.24, b.buildProgress);
-      const srcY = sprite.height * (1 - visFrac);
-      const srcH = sprite.height * visFrac;
-      const dstH = drawH * visFrac;
-      ctx.drawImage(sprite, 0, srcY, sprite.width, srcH, cx - drawW / 2, cy + 34 - dstH, drawW, dstH);
-
-      // Timber scaffolding frame
-      ctx.strokeStyle = '#8c5e34';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(cx - 28, cy - 26, 56, 32);
+    if (b.kind === 'farm') {
+      // Classic AoE2 Golden Wheat Farm Square
+      const rw = b.size * (TILE_W / 2) * 0.94;
+      const rh = b.size * (TILE_H / 2) * 0.94;
       ctx.beginPath();
-      ctx.moveTo(cx - 28, cy - 26);
-      ctx.lineTo(cx + 28, cy + 6);
-      ctx.moveTo(cx + 28, cy - 26);
-      ctx.lineTo(cx - 28, cy + 6);
+      ctx.moveTo(cx, cy - rh);
+      ctx.lineTo(cx + rw, cy);
+      ctx.lineTo(cx, cy + rh);
+      ctx.lineTo(cx - rw, cy);
+      ctx.closePath();
+      ctx.fillStyle = '#5c4324';
+      ctx.fill();
+      ctx.strokeStyle = '#3d2b15';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-
-      // Construction progress bar
-      ctx.fillStyle = 'rgba(16, 12, 8, 0.82)';
-      ctx.fillRect(cx - 26, cy - 42, 52, 6);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(cx - 25, cy - 41, 50 * b.buildProgress, 4);
-    } else {
-      ctx.drawImage(sprite, cx - drawW / 2, cy - 116, drawW, drawH);
-
-      // Wonder shimmering aura
-      if (b.kind === 'wonder') {
-        const pulse = 18 + Math.sin(elapsed * 2.8) * 4;
-        ctx.strokeStyle = 'rgba(254, 240, 138, 0.65)';
-        ctx.lineWidth = 2;
+      for (let i = -4; i <= 4; i++) {
+        ctx.strokeStyle = i % 2 === 0 ? '#c99732' : '#9c7120';
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(cx, cy - 64, pulse, 0, Math.PI * 2);
+        ctx.moveTo(cx - rw * 0.45 + i * 6, cy - rh * 0.45 + i * 3);
+        ctx.lineTo(cx + rw * 0.45 + i * 6, cy + rh * 0.45 + i * 3);
         ctx.stroke();
+      }
+    } else {
+      // Ground cast shadow
+      const sw = b.size * 34;
+      ctx.fillStyle = 'rgba(8, 10, 8, 0.38)';
+      ctx.beginPath();
+      ctx.ellipse(cx + 14, cy + 8, sw, sw * 0.46, 0.05, 0, Math.PI * 2);
+      ctx.fill();
+
+      const sp = this.sprites.getBuildingSprite(b.kind);
+      if (sp) {
+        const w =
+          b.kind === 'castle' || b.kind === 'wonder'
+            ? 258
+            : b.kind === 'hq'
+              ? 236
+              : b.kind === 'tower'
+                ? 104
+                : b.kind === 'node'
+                  ? 136
+                  : 204;
+        const h = w * (sp.height / sp.width);
+        const dstX = cx - w / 2;
+        const dstY = cy + b.size * 12 - h;
+
+        if (!b.built) {
+          const vis = Math.max(0.25, b.buildProgress);
+          const sy = sp.height * (1 - vis);
+          const sh = sp.height * vis;
+          const dh = h * vis;
+          ctx.drawImage(sp, 0, sy, sp.width, sh, dstX, dstY + h - dh, w, dh);
+          // Wooden scaffolding
+          ctx.strokeStyle = '#8b5e34';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(cx - 32, cy - 24, 64, 34);
+          // Build progress bar
+          ctx.fillStyle = 'rgba(0,0,0,0.8)';
+          ctx.fillRect(cx - 28, cy - 42, 56, 5);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(cx - 27, cy - 41, 54 * b.buildProgress, 3);
+        } else {
+          ctx.drawImage(sp, dstX, dstY, w, h);
+        }
+
+        // Civilization Heraldic Flag on top of building so each chain is unmistakable!
+        if (b.built) {
+          const fx = cx + (b.kind === 'tower' ? 12 : 34);
+          const fy = dstY + (b.kind === 'tower' ? 18 : 26);
+          const wave = Math.sin(elapsed * 4 + b.id) * 2;
+          ctx.strokeStyle = '#d4af37';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(fx, fy + 22);
+          ctx.lineTo(fx, fy);
+          ctx.stroke();
+
+          ctx.fillStyle = civ.primaryColor;
+          ctx.beginPath();
+          ctx.moveTo(fx, fy);
+          ctx.lineTo(fx + 22, fy + 4 + wave);
+          ctx.lineTo(fx + 17, fy + 10 + wave * 0.5);
+          ctx.lineTo(fx + 22, fy + 15 + wave);
+          ctx.lineTo(fx, fy + 14);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 9.5px Cinzel, serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(civ.emblem, fx + 9, fy + 11 + wave * 0.3);
+        }
       }
     }
 
-    // Health bar
+    // Classic AoE2 Health Bar (green over red background)
     if (b.selected || b.hp < b.maxHp) {
-      const bw = 54;
+      const bw = 62;
       const ratio = Math.max(0, b.hp / b.maxHp);
-      const by = cy - (b.kind === 'castle' || b.kind === 'wonder' ? 96 : b.kind === 'tower' ? 88 : 74);
-      ctx.fillStyle = 'rgba(18, 14, 10, 0.82)';
-      ctx.fillRect(cx - bw / 2, by, bw, 6);
-      ctx.fillStyle = b.playerId === 0 ? '#4ade80' : '#ef4444';
-      ctx.fillRect(cx - bw / 2 + 1, by + 1, (bw - 2) * ratio, 4);
+      const by = cy - (b.kind === 'castle' ? 132 : b.kind === 'hq' ? 116 : 86);
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(cx - bw / 2, by, bw, 5);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(cx - bw / 2, by, bw * ratio, 5);
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - bw / 2, by, bw, 5);
     }
 
     // Rally Flag when selected
     if (b.selected && b.playerId === 0) {
       const rPos = this.worldToIso(b.rallyX, b.rallyY);
-      ctx.strokeStyle = '#ffd97d';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(rPos.ix, rPos.iy + TILE_H / 2);
-      ctx.lineTo(rPos.ix, rPos.iy + TILE_H / 2 - 22);
+      ctx.lineTo(rPos.ix, rPos.iy + TILE_H / 2 - 20);
       ctx.stroke();
-      ctx.fillStyle = CIVILIZATIONS[b.civId].primaryColor;
+      ctx.fillStyle = civ.primaryColor;
       ctx.beginPath();
-      ctx.moveTo(rPos.ix, rPos.iy + TILE_H / 2 - 22);
-      ctx.lineTo(rPos.ix + 14, rPos.iy + TILE_H / 2 - 17);
-      ctx.lineTo(rPos.ix, rPos.iy + TILE_H / 2 - 11);
+      ctx.moveTo(rPos.ix, rPos.iy + TILE_H / 2 - 20);
+      ctx.lineTo(rPos.ix + 13, rPos.iy + TILE_H / 2 - 15);
+      ctx.lineTo(rPos.ix, rPos.iy + TILE_H / 2 - 10);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#ffd97d';
-      ctx.lineWidth = 1;
-      ctx.stroke();
     }
 
     ctx.restore();
@@ -486,316 +604,104 @@ export class IsoRenderer {
     const { ix, iy } = this.worldToIso(u.x, u.y);
     const cy = iy + TILE_H / 2;
     const isMoving = u.state === 'move' || u.state === 'attackMove' || u.state === 'returnRes';
-    const stride = isMoving ? Math.sin(u.animPhase) * 3.5 : 0;
-    const bob = isMoving ? Math.abs(Math.sin(u.animPhase)) * 2.6 : Math.sin(elapsed * 2.2 + u.id) * 0.5;
-    const scale = u.isHero ? 1.38 : u.kind === 'catapult' ? 1.25 : u.kind === 'unique' ? 1.16 : 1.04;
+    const bob = isMoving ? Math.abs(Math.sin(u.animPhase)) * 3.0 : 0;
     const flip = Math.cos(u.facing) < 0 ? -1 : 1;
 
     ctx.save();
     ctx.translate(ix, cy);
 
-    // Gilded Hero Halo on ground
-    if (u.isHero) {
-      ctx.save();
-      ctx.strokeStyle = '#f5c542';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(0, 2, 18, 9, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(245, 197, 66, 0.16)';
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Selection Ring
-    if (u.selected) {
-      ctx.strokeStyle = '#4ade80';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(0, 2, 14 * scale, 7 * scale, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Buff / Frozen Aura
-    if (u.buffs.invuln) {
-      ctx.strokeStyle = '#ffd97d';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(0, -13 * scale, 15 * scale, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (u.buffs.frozen || u.stunTimer > 0) {
-      ctx.fillStyle = 'rgba(125, 211, 252, 0.42)';
-      ctx.beginPath();
-      ctx.arc(0, -12 * scale, 13 * scale, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Soft Ground Contact Shadow
-    ctx.fillStyle = 'rgba(12, 10, 8, 0.36)';
+    // Subtle Civ-colored base ring so you instantly read army allegiances like AoE2 player colors
+    ctx.strokeStyle = civ.primaryColor;
+    ctx.globalAlpha = u.selected ? 0.95 : 0.65;
+    ctx.lineWidth = u.selected ? 2.4 : 1.5;
     ctx.beginPath();
-    ctx.ellipse(1, 3, 10 * scale, 4.8 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 1, u.isHero ? 16 : 12, u.isHero ? 8 : 6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Classic AoE2 crisp white selection circle
+    if (u.selected) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 1, u.isHero ? 19 : 15, u.isHero ? 9.5 : 7.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Hero subtle golden halo
+    if (u.isHero) {
+      ctx.fillStyle = 'rgba(245, 197, 66, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 17, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Cast ground shadow
+    ctx.fillStyle = 'rgba(8, 10, 6, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(4, 2, u.kind === 'raider' || u.kind === 'catapult' ? 16 : 11, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Draw pre-rendered AoE2 realistic sprite!
+    const sp = this.sprites.getUnitSprite(u.kind);
+    const attackTilt = u.attackAnim > 0 ? Math.sin(u.attackAnim * Math.PI) * 0.14 : 0;
+    ctx.save();
     ctx.translate(0, -bob);
+    ctx.scale(flip, 1);
+    ctx.rotate(attackTilt);
 
-    if (u.kind === 'catapult') {
-      // Detailed Timber & Iron Siege Onager / Trebuchet
-      ctx.save();
-      ctx.scale(flip, 1);
-      ctx.fillStyle = '#5c3b1e';
-      ctx.fillRect(-15, -11, 30, 8);
-      ctx.strokeStyle = '#24150a';
-      ctx.lineWidth = 1.3;
-      ctx.strokeRect(-15, -11, 30, 8);
-      // Spoked wooden wheels
-      for (const wx of [-9, 9]) {
-        ctx.fillStyle = '#3d2511';
-        ctx.beginPath();
-        ctx.arc(wx, -2, 5.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#a89f91';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      }
-      // Timber upright frame & throwing arm
-      ctx.strokeStyle = '#7c4d24';
-      ctx.lineWidth = 3;
+    if (sp) {
+      const targetH =
+        u.isHero
+          ? 64
+          : u.kind === 'raider'
+            ? 62
+            : u.kind === 'catapult'
+              ? 64
+              : u.kind === 'unique'
+                ? 54
+                : 48;
+      const targetW = targetH * (sp.width / sp.height);
+      ctx.drawImage(sp, -targetW / 2, -targetH + 4, targetW, targetH);
+    }
+    ctx.restore();
+
+    // Buff / Frozen visual indicator
+    if (u.buffs.invuln) {
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-6, -11);
-      ctx.lineTo(0, -24);
-      ctx.lineTo(6, -11);
+      ctx.arc(0, -24, 18, 0, Math.PI * 2);
       ctx.stroke();
-      const armX = u.attackAnim > 0.2 ? 12 : -14;
-      ctx.strokeStyle = '#b47432';
-      ctx.lineWidth = 3.2;
+    } else if (u.buffs.frozen || u.stunTimer > 0) {
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.35)';
       ctx.beginPath();
-      ctx.moveTo(0, -18);
-      ctx.lineTo(armX, -28);
-      ctx.stroke();
-      ctx.fillStyle = civ.primaryColor;
-      ctx.fillRect(-4, -18, 8, 7);
-      ctx.restore();
-    } else {
-      ctx.save();
-      ctx.scale(flip, 1);
-
-      const isMount = u.kind === 'raider';
-      if (isMount) {
-        // Warhorse with Heraldic Caparison Barding
-        ctx.fillStyle = '#5c3a21';
-        ctx.beginPath();
-        ctx.ellipse(0, -8, 13, 6.5, 0, 0, Math.PI * 2);
-        ctx.fill();
-        // Horse head & neck
-        ctx.beginPath();
-        ctx.moveTo(8, -11);
-        ctx.lineTo(15, -18);
-        ctx.lineTo(18, -14);
-        ctx.lineTo(11, -7);
-        ctx.closePath();
-        ctx.fill();
-        // Animated horse legs
-        ctx.strokeStyle = '#3d2514';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(-7, -3);
-        ctx.lineTo(-8 - stride, 3);
-        ctx.moveTo(7, -3);
-        ctx.lineTo(8 + stride, 3);
-        ctx.stroke();
-        // Heraldic cloth barding in Civ color
-        ctx.fillStyle = civ.primaryColor;
-        ctx.beginPath();
-        ctx.moveTo(-9, -11);
-        ctx.lineTo(9, -11);
-        ctx.lineTo(10, -2);
-        ctx.lineTo(-10, -2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#f5c542';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      } else {
-        // Striding legs & leather boots
-        ctx.strokeStyle = '#302318';
-        ctx.lineWidth = 2.4 * scale;
-        ctx.beginPath();
-        ctx.moveTo(-2.5 * scale, -6 * scale);
-        ctx.lineTo((-3 - stride * 0.6) * scale, 2);
-        ctx.moveTo(2.5 * scale, -6 * scale);
-        ctx.lineTo((3 + stride * 0.6) * scale, 2);
-        ctx.stroke();
-      }
-
-      const bodyY = isMount ? -16 : -10 * scale;
-
-      // Flowing Mantle / Cloak behind Hero & Elite units
-      if (u.isHero || u.kind === 'unique' || u.kind === 'auditor') {
-        const flutter = Math.sin(elapsed * 5 + u.id) * 2.5;
-        ctx.fillStyle = u.isHero ? '#991b1b' : civ.primaryColor;
-        ctx.beginPath();
-        ctx.moveTo(-4 * scale, bodyY - 7 * scale);
-        ctx.lineTo((-11 - flutter) * scale, bodyY + 6 * scale);
-        ctx.lineTo(-2 * scale, bodyY + 5 * scale);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Painted Tunic / Plate Cuirass
-      ctx.fillStyle = u.kind === 'knight' ? '#94a3b8' : civ.primaryColor;
-      ctx.beginPath();
-      ctx.roundRect(-5.5 * scale, bodyY - 8 * scale, 11 * scale, 13 * scale, 3);
+      ctx.arc(0, -22, 16, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#1c1712';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
-      // Civ Tabard Sash over armor
-      if (u.kind === 'knight') {
-        ctx.fillStyle = civ.primaryColor;
-        ctx.fillRect(-3.5 * scale, bodyY - 7 * scale, 7 * scale, 11 * scale);
-      }
-
-      // Head
-      ctx.fillStyle = '#ebcaa4';
-      ctx.beginPath();
-      ctx.arc(0, bodyY - 11.5 * scale, 4.4 * scale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#4a321b';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-
-      // Historical Headgear
-      if (u.isHero) {
-        // Burnished Gold Crown
-        ctx.fillStyle = '#f5c542';
-        ctx.beginPath();
-        ctx.moveTo(-5 * scale, bodyY - 14 * scale);
-        ctx.lineTo(-4 * scale, bodyY - 20 * scale);
-        ctx.lineTo(0, bodyY - 16.5 * scale);
-        ctx.lineTo(4 * scale, bodyY - 20 * scale);
-        ctx.lineTo(5 * scale, bodyY - 14 * scale);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#5c3c08';
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
-      } else if (u.kind === 'knight' || u.kind === 'unique' || u.kind === 'raider') {
-        // Steel Sallet Helm with Feather Plume
-        ctx.fillStyle = '#cbd5e1';
-        ctx.beginPath();
-        ctx.arc(0, bodyY - 12.5 * scale, 4.8 * scale, Math.PI, 0);
-        ctx.fill();
-        ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        // Plume
-        ctx.strokeStyle = civ.accentColor;
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(0, bodyY - 17 * scale);
-        ctx.quadraticCurveTo(-5 * scale, bodyY - 21 * scale, -7 * scale, bodyY - 15 * scale);
-        ctx.stroke();
-      } else if (u.kind === 'auditor') {
-        // Illuminated Purple Mitre / Hood
-        ctx.fillStyle = '#6d28d9';
-        ctx.beginPath();
-        ctx.moveTo(-5.5, bodyY - 13);
-        ctx.lineTo(0, bodyY - 23);
-        ctx.lineTo(5.5, bodyY - 13);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#f5c542';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-
-      // Heraldic Kite Shield (Melee & Hero)
-      if (u.kind === 'knight' || u.kind === 'raider' || u.isHero) {
-        ctx.fillStyle = civ.primaryColor;
-        ctx.beginPath();
-        ctx.moveTo(-7.5 * scale, bodyY - 6 * scale);
-        ctx.lineTo(-2 * scale, bodyY - 6 * scale);
-        ctx.lineTo(-2 * scale, bodyY + 1 * scale);
-        ctx.lineTo(-4.75 * scale, bodyY + 5 * scale);
-        ctx.lineTo(-7.5 * scale, bodyY + 1 * scale);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#f5c542';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      }
-
-      // Weapon / Bow / Staff with Attack Swing
-      const swing = u.attackAnim > 0 ? Math.sin(u.attackAnim * Math.PI) * 10 : 0;
-      if (u.kind === 'shill') {
-        // Longbow arc
-        ctx.strokeStyle = '#92400e';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(6 * scale, bodyY - 3 * scale, 7 * scale, -Math.PI * 0.45, Math.PI * 0.45);
-        ctx.stroke();
-      } else if (u.kind === 'auditor') {
-        // Golden Crozier Staff
-        ctx.strokeStyle = '#f5c542';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(6, bodyY + 5);
-        ctx.lineTo(6, bodyY - 18);
-        ctx.stroke();
-        ctx.fillStyle = '#e879f9';
-        ctx.beginPath();
-        ctx.arc(6, bodyY - 19, 3, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Steel Broadsword / Lance / Pickaxe
-        ctx.strokeStyle = u.isHero ? '#fef08a' : '#e2e8f0';
-        ctx.lineWidth = u.isHero ? 2.6 : 1.9;
-        ctx.beginPath();
-        ctx.moveTo(5 * scale, bodyY - 2 * scale);
-        ctx.lineTo((12 + swing) * scale, (bodyY - 11 - swing * 0.35) * scale);
-        ctx.stroke();
-      }
-
-      // Resource Satchel for Dev
-      if (u.kind === 'dev' && u.carryAmount > 0) {
-        ctx.fillStyle = u.carryType === 'tvl' ? '#f5c542' : u.carryType === 'code' ? '#4ade80' : '#f43f5e';
-        ctx.beginPath();
-        ctx.arc(-6.5, bodyY - 2, 3.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#1f160d';
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-      }
-
-      ctx.restore();
     }
 
-    // Illuminated Overhead Nameplate for Heroes & Selected Characters
-    if (u.isHero || u.selected) {
-      const topY = -30 * scale - (u.kind === 'raider' ? 6 : 0);
-      ctx.font = u.isHero ? '700 10.5px Cinzel, serif' : '600 9.5px Inter, sans-serif';
-      ctx.textAlign = 'center';
-      const label = u.isHero ? `★ ${u.name} · FS ${u.fightScore}` : `${u.name} (Lv.${u.level})`;
-      const tw = ctx.measureText(label).width + 10;
-      ctx.fillStyle = 'rgba(20, 15, 10, 0.84)';
-      ctx.fillRect(-tw / 2, topY - 16, tw, 14);
-      ctx.strokeStyle = u.isHero ? '#d4af37' : 'rgba(212,175,55,0.45)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(-tw / 2, topY - 16, tw, 14);
-      ctx.fillStyle = u.isHero ? '#ffd97d' : u.playerId === 0 ? '#f1ece0' : '#fca5a5';
-      ctx.fillText(label, 0, topY - 5.5);
-    }
-
-    // Health bar
+    // Classic AoE2 Health Bar (ONLY when selected, damaged, or Hero — keeps battlefield clean!)
+    const barY = u.isHero ? -68 : u.kind === 'raider' || u.kind === 'catapult' ? -64 : -54;
     if (u.selected || u.isHero || u.hp < u.maxHp) {
-      const bw = u.isHero ? 38 : 26;
-      const by = -25 * scale - (u.kind === 'raider' ? 6 : 0);
-      ctx.fillStyle = 'rgba(18, 12, 8, 0.82)';
-      ctx.fillRect(-bw / 2, by, bw, 4.8);
+      const bw = u.isHero ? 36 : 26;
       const ratio = Math.max(0, u.hp / u.maxHp);
-      ctx.fillStyle = u.playerId === 0 ? '#4ade80' : '#ef4444';
-      ctx.fillRect(-bw / 2 + 0.8, by + 0.8, (bw - 1.6) * ratio, 3.2);
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(-bw / 2, barY, bw, 4);
+      ctx.fillStyle = u.playerId === 0 ? '#22c55e' : '#ef4444';
+      ctx.fillRect(-bw / 2, barY, bw * ratio, 4);
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(-bw / 2, barY, bw, 4);
+    }
+
+    // Subtle Hero crown/name tag ONLY for Hero (no clutter on regular soldiers!)
+    if (u.isHero) {
+      ctx.font = '700 10px Cinzel, serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#000';
+      ctx.fillText(`★ ${u.name}`, 1, barY - 5);
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(`★ ${u.name}`, 0, barY - 6);
     }
 
     ctx.restore();
@@ -806,20 +712,9 @@ export class IsoRenderer {
     const W = this.minimapCanvas.width;
     const H = this.minimapCanvas.height;
 
-    // Antique Portolan Vellum Minimap base!
-    mctx.fillStyle = '#c5ae82';
+    // Classic AoE2 Deep Black Minimap with Diamond Terrain
+    mctx.fillStyle = '#05070a';
     mctx.fillRect(0, 0, W, H);
-
-    // Subtle Portolan compass rhumb lines on minimap
-    mctx.strokeStyle = 'rgba(92, 64, 34, 0.18)';
-    mctx.lineWidth = 0.7;
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4;
-      mctx.beginPath();
-      mctx.moveTo(W / 2, H / 2);
-      mctx.lineTo(W / 2 + Math.cos(a) * W, H / 2 + Math.sin(a) * H);
-      mctx.stroke();
-    }
 
     const N = engine.mapSize;
     const toMini = (wx: number, wy: number) => ({
@@ -832,12 +727,12 @@ export class IsoRenderer {
         const fv = engine.fog[y * N + x];
         if (fv === 0) continue;
         const t = engine.terrain[y][x];
-        let col = '#4f7339';
-        if (t === 'water') col = '#1f5370';
+        let col = '#4a6b35';
+        if (t === 'water') col = '#1d4f73';
         else if (t === 'bridge') col = '#8c7a62';
-        else if (t === 'dirt') col = '#8a724d';
-        else if (t === 'sand') col = '#bfa573';
-        if (fv === 1) col = '#665b44';
+        else if (t === 'dirt') col = '#7a6544';
+        else if (t === 'sand') col = '#a89260';
+        if (fv === 1) col = '#253121';
 
         const { mx, my } = toMini(x, y);
         mctx.fillStyle = col;
@@ -849,7 +744,7 @@ export class IsoRenderer {
       if (r.type !== 'tvl' && r.type !== 'compute') continue;
       if (engine.fog[r.ty * N + r.tx] === 0) continue;
       const { mx, my } = toMini(r.tx, r.ty);
-      mctx.fillStyle = r.type === 'tvl' ? '#f5c542' : '#d1d5db';
+      mctx.fillStyle = r.type === 'tvl' ? '#facc15' : '#d1d5db';
       mctx.fillRect(mx - 1, my - 1, 2.5, 2.5);
     }
 
@@ -867,14 +762,14 @@ export class IsoRenderer {
       const fy = Math.min(N - 1, Math.max(0, Math.floor(u.y)));
       if (u.playerId !== 0 && engine.fog[fy * N + fx] < 2) continue;
       const { mx, my } = toMini(u.x, u.y);
-      mctx.fillStyle = u.isHero ? '#fef08a' : u.playerId === 0 ? '#4ade80' : '#ef4444';
+      mctx.fillStyle = u.isHero ? '#fde047' : u.playerId === 0 ? '#4ade80' : '#ef4444';
       mctx.fillRect(mx - 1.5, my - 1.5, u.isHero ? 4 : 2.6, u.isHero ? 4 : 2.6);
     }
 
     if (engine.alertPing) {
       const { mx, my } = toMini(engine.alertPing.x, engine.alertPing.y);
       const r = 4 + (Math.sin(engine.elapsed * 12) + 1) * 5;
-      mctx.strokeStyle = '#dc2626';
+      mctx.strokeStyle = '#ef4444';
       mctx.lineWidth = 2;
       mctx.beginPath();
       mctx.arc(mx, my, r, 0, Math.PI * 2);
@@ -885,11 +780,8 @@ export class IsoRenderer {
     const cm = toMini(centerW.wx, centerW.wy);
     const vw = (this.canvas.width / cam.zoom / (N * TILE_W)) * W * 1.1;
     const vh = (this.canvas.height / cam.zoom / (N * TILE_H)) * H * 1.1;
-    mctx.strokeStyle = '#24180c';
-    mctx.lineWidth = 1.6;
-    mctx.strokeRect(cm.mx - vw / 2, cm.my - vh / 2, vw, vh);
-    mctx.strokeStyle = '#fef08a';
-    mctx.lineWidth = 0.9;
+    mctx.strokeStyle = '#ffffff';
+    mctx.lineWidth = 1.2;
     mctx.strokeRect(cm.mx - vw / 2, cm.my - vh / 2, vw, vh);
   }
 
