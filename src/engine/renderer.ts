@@ -288,13 +288,26 @@ export class IsoRenderer {
       ctx.restore();
     }
 
-    // 6. Particles & Skill Shockwaves
+    // 6. Particles, Curved Sword Slash Arcs & Skill Shockwaves
     for (const pt of engine.particles) {
       const { ix, iy } = this.worldToIso(pt.x, pt.y);
       const alpha = Math.max(0, pt.life / pt.maxLife);
       ctx.save();
       ctx.globalAlpha = alpha;
-      if (pt.ring && pt.ringMaxRadius) {
+      if (pt.slashAngle !== undefined) {
+        ctx.translate(ix, iy - 16);
+        ctx.rotate(pt.slashAngle);
+        ctx.strokeStyle = pt.color;
+        ctx.lineWidth = 3.5 * alpha + 1;
+        ctx.beginPath();
+        ctx.arc(0, 0, pt.size, -0.95, 0.95);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6 * alpha;
+        ctx.beginPath();
+        ctx.arc(0, 0, pt.size - 2, -0.8, 0.8);
+        ctx.stroke();
+      } else if (pt.ring && pt.ringMaxRadius) {
         const prog = 1 - alpha;
         const rad = prog * pt.ringMaxRadius * (TILE_W * 0.5);
         ctx.strokeStyle = pt.color;
@@ -308,6 +321,22 @@ export class IsoRenderer {
         ctx.arc(ix, iy - pt.z * 14, pt.size, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    // 6b. Subtle Real-World City Landmark Cartography Labels (visible once explored)
+    for (const lm of engine.landmarks) {
+      const lx = Math.min(N - 1, Math.max(0, lm.tx));
+      const ly = Math.min(N - 1, Math.max(0, lm.ty));
+      if (engine.fog[ly * N + lx] === 0) continue;
+      const { ix, iy } = this.worldToIso(lm.tx, lm.ty);
+      ctx.save();
+      ctx.font = '700 11px Cinzel, serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillText(lm.name, ix + 1, iy + 1);
+      ctx.fillStyle = 'rgba(245, 224, 168, 0.65)';
+      ctx.fillText(lm.name, ix, iy);
       ctx.restore();
     }
 
@@ -601,11 +630,23 @@ export class IsoRenderer {
 
   private drawUnit(ctx: CanvasRenderingContext2D, u: UnitEntity, elapsed: number) {
     const civ = CIVILIZATIONS[u.civId];
-    const { ix, iy } = this.worldToIso(u.x, u.y);
+    const { ix, iy } = this.worldToIso(u.x + u.lungeX, u.y + u.lungeY);
     const cy = iy + TILE_H / 2;
-    const isMoving = u.state === 'move' || u.state === 'attackMove' || u.state === 'returnRes';
-    const bob = isMoving ? Math.abs(Math.sin(u.animPhase)) * 3.0 : 0;
-    const flip = Math.cos(u.facing) < 0 ? -1 : 1;
+    const speedMag = Math.hypot(u.vx, u.vy);
+    const isMoving = speedMag > 0.35;
+    const strideWave = Math.sin(u.animPhase);
+    const bob = isMoving ? Math.abs(strideWave) * (u.kind === 'raider' ? 4.4 : 3.2) : 0;
+    const flip = Math.cos(u.smoothFacing) < 0 ? -1 : 1;
+
+    // Organic squash-and-stretch + natural rhythmic walk lean + idle breathing!
+    const breath = Math.sin(elapsed * 2.4 + u.id * 1.7) * 0.022;
+    const walkLean = isMoving ? strideWave * (u.kind === 'raider' ? 0.095 : 0.07) : Math.sin(elapsed * 1.5 + u.id) * 0.015;
+    const squashX = isMoving ? 1 + Math.abs(strideWave) * 0.045 : 1 - breath * 0.6;
+    const squashY = isMoving ? 1 - Math.abs(strideWave) * 0.04 : 1 + breath;
+    const attackSwing = u.attackAnim > 0 ? Math.sin(u.attackAnim * Math.PI) * 0.24 : 0;
+    const gatherLean = (u.state === 'gather' || u.state === 'build') && !isMoving
+      ? Math.sin(elapsed * 9 + u.id) * 0.14
+      : 0;
 
     ctx.save();
     ctx.translate(ix, cy);
@@ -636,19 +677,19 @@ export class IsoRenderer {
       ctx.fill();
     }
 
-    // Cast ground shadow
+    // Cast ground shadow (scales dynamically with jump/stride height!)
+    const shadowScale = Math.max(0.78, 1 - bob * 0.04);
     ctx.fillStyle = 'rgba(8, 10, 6, 0.42)';
     ctx.beginPath();
-    ctx.ellipse(4, 2, u.kind === 'raider' || u.kind === 'catapult' ? 16 : 11, 5.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(4, 2, (u.kind === 'raider' || u.kind === 'catapult' ? 16 : 11) * shadowScale, 5.5 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw pre-rendered AoE2 realistic sprite!
+    // Draw pre-rendered AoE2 realistic sprite with fluid secondary motion!
     const sp = this.sprites.getUnitSprite(u.kind);
-    const attackTilt = u.attackAnim > 0 ? Math.sin(u.attackAnim * Math.PI) * 0.14 : 0;
     ctx.save();
     ctx.translate(0, -bob);
-    ctx.scale(flip, 1);
-    ctx.rotate(attackTilt);
+    ctx.scale(flip * squashX, squashY);
+    ctx.rotate(walkLean + attackSwing + gatherLean);
 
     if (sp) {
       const targetH =
@@ -659,10 +700,14 @@ export class IsoRenderer {
             : u.kind === 'catapult'
               ? 64
               : u.kind === 'unique'
-                ? 54
+                ? 56
                 : 48;
       const targetW = targetH * (sp.width / sp.height);
+      if (u.hitFlash > 0.2) {
+        ctx.filter = `brightness(${1 + u.hitFlash * 0.9})`;
+      }
       ctx.drawImage(sp, -targetW / 2, -targetH + 4, targetW, targetH);
+      ctx.filter = 'none';
     }
     ctx.restore();
 

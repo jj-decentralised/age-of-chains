@@ -4,7 +4,8 @@ export const CAMPAIGN_ARCS: CampaignArc[] = [
   {
     id: 'arc_merge',
     title: 'Arc I: The Merge & The Flippening',
-    chapter: 'ETHEREUM CAMPAIGN',
+    chapter: 'ETHEREUM · CONSTANTINOPLE',
+    cityMap: 'constantinople',
     playerCiv: 'ethereum',
     enemyCivs: ['bitcoin'],
     tagline: 'Lead Vitalik from Whitepaper to Mainnet and break the Cypherpunk Citadel.',
@@ -75,7 +76,8 @@ export const CAMPAIGN_ARCS: CampaignArc[] = [
   {
     id: 'arc_firedancer',
     title: 'Arc II: Firedancer Rising',
-    chapter: 'SOLANA CAMPAIGN',
+    chapter: 'SOLANA · MANHATTAN, NYC',
+    cityMap: 'manhattan',
     playerCiv: 'solana',
     enemyCivs: ['ethereum'],
     tagline: 'Chew glass, out-tempo Ethereum, and blitz their Crystal Spires with MEV Searchers.',
@@ -131,7 +133,8 @@ export const CAMPAIGN_ARCS: CampaignArc[] = [
   {
     id: 'arc_onchain_summer',
     title: 'Arc III: Onchain Summer',
-    chapter: 'BASE CAMPAIGN',
+    chapter: 'BASE · SINGAPORE',
+    cityMap: 'singapore',
     playerCiv: 'base',
     enemyCivs: ['arbitrum'],
     tagline: 'Win the L2 Rollup War through unstoppable consumer distribution and viral growth.',
@@ -188,7 +191,8 @@ export const CAMPAIGN_ARCS: CampaignArc[] = [
   {
     id: 'arc_perp_wars',
     title: 'Arc IV: The Perp Wars',
-    chapter: 'HYPERLIQUID CAMPAIGN',
+    chapter: 'HYPERLIQUID · VENICE, ITALY',
+    cityMap: 'venice',
     playerCiv: 'hyperliquid',
     enemyCivs: ['ethereum', 'solana'],
     tagline: 'Zero VCs. Two rival empires. Liquidate both Ethereum and Solana.',

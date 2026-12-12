@@ -3,8 +3,9 @@ import { CIVILIZATIONS, CIV_LIST } from '../data/civilizations';
 import { AGE_COSTS, AGE_NAMES, BUILDING_STATS, TECH_TREE, UNIT_STATS } from '../data/unitsAndBuildings';
 import { sound } from '../engine/audio';
 import { GameEngine } from '../engine/gameEngine';
+import { CITY_MAPS } from '../engine/mapGen';
 import { SpriteBank } from '../engine/spriteLoader';
-import { BuildingEntity, BuildingKind, CivId, Difficulty, GameConfig, Resources, StoryBeat, UnitEntity, UnitKind } from '../types';
+import { BuildingEntity, BuildingKind, CityMapId, CivId, Difficulty, GameConfig, Resources, StoryBeat, UnitEntity, UnitKind } from '../types';
 
 function fmtCost(c: Resources): string {
   const parts: string[] = [];
@@ -89,11 +90,22 @@ export class GameHUD {
       this.onStartGame?.({
         mode: 'campaign',
         campaignId: arc.id,
+        cityMap: arc.cityMap,
         playerCiv: arc.playerCiv,
         enemyCivs: [...arc.enemyCivs],
         difficulty: this.selectedDifficulty,
       });
     });
+
+    // Populate Real-World City Map dropdown
+    const citySelect = document.getElementById('select-city-map') as HTMLSelectElement;
+    citySelect.innerHTML = '';
+    for (const cm of CITY_MAPS) {
+      const opt = document.createElement('option');
+      opt.value = cm.id;
+      opt.textContent = `🌍 ${cm.name} (${cm.region})`;
+      citySelect.appendChild(opt);
+    }
 
     // Render Skirmish Civilization Cards
     const civGrid = document.getElementById('civ-grid')!;
@@ -144,8 +156,10 @@ export class GameHUD {
         const third = CIV_LIST.find((c) => c.id !== this.selectedSkirmishCiv && c.id !== enemies[0])!;
         enemies.push(third.id);
       }
+      const cityMap = (document.getElementById('select-city-map') as HTMLSelectElement).value as CityMapId;
       this.onStartGame?.({
         mode: 'skirmish',
+        cityMap,
         playerCiv: this.selectedSkirmishCiv,
         enemyCivs: enemies,
         difficulty: diff,
@@ -184,8 +198,11 @@ export class GameHUD {
     document.getElementById('civ-emblem')!.textContent = civ.emblem;
     document.getElementById('civ-emblem')!.style.borderColor = civ.primaryColor;
     document.getElementById('civ-name-hud')!.textContent = civ.name.toUpperCase();
-    document.getElementById('arc-title-mini')!.textContent = engine.activeArc ? engine.activeArc.title : 'FREE SKIRMISH';
-    document.getElementById('arc-chapter-mini')!.textContent = engine.activeArc ? 'STORY ARC' : 'SANDBOX';
+    const cityMeta = CITY_MAPS.find((c) => c.id === engine.config.cityMap);
+    document.getElementById('arc-title-mini')!.textContent = engine.activeArc
+      ? engine.activeArc.title
+      : (cityMeta ? cityMeta.name.toUpperCase() : 'FREE SKIRMISH');
+    document.getElementById('arc-chapter-mini')!.textContent = cityMeta ? cityMeta.name.split(',')[0].toUpperCase() : 'LIVE';
     this.lastCmdSig = '';
     this.lastInspSig = '';
   }

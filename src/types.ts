@@ -1,5 +1,13 @@
 export type CivId = 'ethereum' | 'solana' | 'bitcoin' | 'base' | 'hyperliquid' | 'arbitrum';
 
+export type CityMapId = 'manhattan' | 'venice' | 'singapore' | 'constantinople' | 'kyoto';
+
+export interface MapLandmark {
+  name: string;
+  tx: number;
+  ty: number;
+}
+
 export type ResourceType = 'hype' | 'code' | 'tvl' | 'compute';
 
 export interface Resources {
@@ -263,9 +271,14 @@ export interface UnitEntity {
     weakened: boolean;
     timer: number;
   };
-  // Animation
+  // Animation & fluid motion
   animPhase: number;
   attackAnim: number;
+  lungeX: number;
+  lungeY: number;
+  hitFlash: number;
+  dustTimer: number;
+  smoothFacing: number;
   selected: boolean;
   controlGroup?: number;
   // Unique flags
@@ -352,6 +365,7 @@ export interface Particle {
   maxLife: number;
   ring?: boolean;
   ringMaxRadius?: number;
+  slashAngle?: number;
 }
 
 export interface FloatingText {
@@ -422,6 +436,7 @@ export interface CampaignArc {
   id: string;
   title: string;
   chapter: string;
+  cityMap: CityMapId;
   playerCiv: CivId;
   enemyCivs: CivId[];
   tagline: string;
@@ -435,6 +450,7 @@ export interface CampaignArc {
 export interface GameConfig {
   mode: 'campaign' | 'skirmish';
   campaignId?: string;
+  cityMap: CityMapId;
   playerCiv: CivId;
   enemyCivs: CivId[];
   difficulty: Difficulty;

@@ -16,6 +16,7 @@ import {
   CivId,
   FloatingText,
   GameConfig,
+  MapLandmark,
   Particle,
   PlayerState,
   Projectile,
@@ -44,6 +45,7 @@ export class GameEngine {
   public mapSize = MAP_SIZE;
   public terrain: TileTerrain[][] = [];
   public elevation: number[][] = [];
+  public landmarks: MapLandmark[] = [];
   public fog: Uint8Array; // 0 = unexplored, 1 = explored, 2 = active vision
 
   public players: PlayerState[] = [];
@@ -81,11 +83,7 @@ export class GameEngine {
   private ai = new AIController();
   private nameCounters: Record<string, number> = {};
 
-  private readonly bridges = [
-    { x: Math.floor(MAP_SIZE * 0.25), y: Math.floor(MAP_SIZE * 0.75) },
-    { x: Math.floor(MAP_SIZE * 0.5), y: Math.floor(MAP_SIZE * 0.5) },
-    { x: Math.floor(MAP_SIZE * 0.75), y: Math.floor(MAP_SIZE * 0.25) },
-  ];
+  private bridges: { x: number; y: number }[] = [];
 
   constructor(config: GameConfig) {
     this.config = config;
@@ -95,10 +93,12 @@ export class GameEngine {
 
   private initGame() {
     const allCivs: CivId[] = [this.config.playerCiv, ...this.config.enemyCivs];
-    const generated = generateMap(allCivs.length);
+    const generated = generateMap(allCivs.length, this.config.cityMap);
     this.terrain = generated.terrain;
     this.elevation = generated.elevation;
     this.resources = generated.resources;
+    this.bridges = generated.bridges;
+    this.landmarks = generated.landmarks;
 
     if (this.config.mode === 'campaign' && this.config.campaignId) {
       const arc = CAMPAIGN_ARCS.find((a) => a.id === this.config.campaignId);
@@ -383,6 +383,11 @@ export class GameEngine {
       },
       animPhase: Math.random() * Math.PI * 2,
       attackAnim: 0,
+      lungeX: 0,
+      lungeY: 0,
+      hitFlash: 0,
+      dustTimer: Math.random() * 0.3,
+      smoothFacing: 0,
       selected: false,
       isHero,
       isRanged,
@@ -990,7 +995,20 @@ export class GameEngine {
         if (u.skillCooldowns[sid] > 0) u.skillCooldowns[sid] = Math.max(0, u.skillCooldowns[sid] - dt);
       }
       if (u.attackTimer > 0) u.attackTimer -= dt;
-      if (u.attackAnim > 0) u.attackAnim = Math.max(0, u.attackAnim - dt * 3.5);
+      if (u.attackAnim > 0) u.attackAnim = Math.max(0, u.attackAnim - dt * 3.4);
+      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt * 5.0);
+      // Elastic decay of combat lunge & idle velocity damping
+      u.lungeX *= Math.pow(0.02, dt);
+      u.lungeY *= Math.pow(0.02, dt);
+      if (u.state === 'idle' || u.state === 'hold') {
+        u.vx *= Math.pow(0.005, dt);
+        u.vy *= Math.pow(0.005, dt);
+      }
+      // Smooth angular heading interpolation
+      let angleDiff = u.facing - u.smoothFacing;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+      u.smoothFacing += angleDiff * Math.min(1, dt * 10);
       if (u.stunTimer > 0) {
         u.stunTimer -= dt;
         continue;
@@ -1225,18 +1243,32 @@ export class GameEngine {
     return this.terrain[ty][tx] === 'water';
   }
 
+  private lineCrossesWater(x0: number, y0: number, x1: number, y1: number): boolean {
+    const steps = Math.min(18, Math.max(4, Math.ceil(Math.hypot(x1 - x0, y1 - y0))));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const tx = Math.floor(x0 + (x1 - x0) * t);
+      const ty = Math.floor(y0 + (y1 - y0) * t);
+      if (tx >= 0 && ty >= 0 && tx < this.mapSize && ty < this.mapSize && this.terrain[ty][tx] === 'water') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private moveUnitToward(u: UnitEntity, tx: number, ty: number, speed: number, dt: number, stopDist: number): boolean {
     const distToGoal = Math.hypot(tx - u.x, ty - u.y);
-    if (distToGoal <= stopDist) return true;
+    if (distToGoal <= stopDist) {
+      u.vx *= 0.6;
+      u.vy *= 0.6;
+      return true;
+    }
 
-    // Smart river-bridge routing: if unit and target are on opposite sides of the diagonal river, steer via nearest bridge!
-    const sideU = u.x + u.y - (this.mapSize - 1);
-    const sideT = tx + ty - (this.mapSize - 1);
+    // Map-aware bridge routing: if direct path crosses any city river/canal, route via optimal bridge!
     let steerX = tx;
     let steerY = ty;
-
-    if (Math.sign(sideU) !== Math.sign(sideT) && Math.abs(sideU) > 2.2) {
-      let bestBridge = this.bridges[1];
+    if (this.bridges.length > 0 && distToGoal > 3.5 && this.lineCrossesWater(u.x, u.y, tx, ty)) {
+      let bestBridge = this.bridges[0];
       let bestScore = Infinity;
       for (const br of this.bridges) {
         const sc = Math.hypot(br.x - u.x, br.y - u.y) + Math.hypot(tx - br.x, ty - br.y);
@@ -1245,7 +1277,7 @@ export class GameEngine {
           bestBridge = br;
         }
       }
-      if (Math.hypot(bestBridge.x - u.x, bestBridge.y - u.y) > 2.2) {
+      if (Math.hypot(bestBridge.x - u.x, bestBridge.y - u.y) > 2.0) {
         steerX = bestBridge.x;
         steerY = bestBridge.y;
       }
@@ -1254,29 +1286,61 @@ export class GameEngine {
     const dx = steerX - u.x;
     const dy = steerY - u.y;
     const d = Math.hypot(dx, dy) || 1;
-    const step = Math.min(speed * dt, d);
-    const nx = u.x + (dx / d) * step;
-    const ny = u.y + (dy / d) * step;
+    // Soft arrival easing near destination
+    const ease = distToGoal < stopDist + 1.2 ? Math.max(0.35, (distToGoal - stopDist) / 1.2) : 1;
+    const desiredVx = (dx / d) * speed * ease;
+    const desiredVy = (dy / d) * speed * ease;
+
+    // Fluid acceleration inertia (organic steering instead of instant robotic snaps)
+    const accel = Math.min(1, dt * 8.5);
+    u.vx += (desiredVx - u.vx) * accel;
+    u.vy += (desiredVy - u.vy) * accel;
+
+    const nx = u.x + u.vx * dt;
+    const ny = u.y + u.vy * dt;
 
     if (!this.isBlockedTile(nx, ny)) {
       u.x = nx;
       u.y = ny;
     } else if (!this.isBlockedTile(nx, u.y)) {
       u.x = nx;
+      u.vy *= 0.3;
     } else if (!this.isBlockedTile(u.x, ny)) {
       u.y = ny;
-    } else {
-      // Slide along riverbank toward center bridge
-      const br = this.bridges[1];
+      u.vx *= 0.3;
+    } else if (this.bridges.length > 0) {
+      // Gently slide toward nearest bridge
+      const br = this.bridges.reduce((a, b) =>
+        Math.hypot(b.x - u.x, b.y - u.y) < Math.hypot(a.x - u.x, a.y - u.y) ? b : a,
+      );
       const bdx = br.x - u.x;
       const bdy = br.y - u.y;
       const bd = Math.hypot(bdx, bdy) || 1;
-      u.x += (bdx / bd) * step * 0.8;
-      u.y += (bdy / bd) * step * 0.8;
+      u.x += (bdx / bd) * speed * dt * 0.7;
+      u.y += (bdy / bd) * speed * dt * 0.7;
     }
 
+    const actualSpd = Math.hypot(u.vx, u.vy);
     u.facing = Math.atan2(dy, dx);
-    u.animPhase += dt * speed * 3.4;
+    u.animPhase += dt * Math.max(1.2, actualSpd) * 3.6;
+
+    // Organic marching dust puffs behind feet & galloping horses
+    u.dustTimer -= dt;
+    if (u.dustTimer <= 0 && actualSpd > 1.2) {
+      u.dustTimer = u.kind === 'raider' ? 0.16 : 0.32;
+      this.particles.push({
+        x: u.x - (u.vx / (actualSpd || 1)) * 0.2,
+        y: u.y - (u.vy / (actualSpd || 1)) * 0.2,
+        z: 0.05,
+        vx: (Math.random() - 0.5) * 0.4,
+        vy: (Math.random() - 0.5) * 0.4,
+        vz: 0.55 + Math.random() * 0.4,
+        color: 'rgba(186, 168, 134, 0.55)',
+        size: u.kind === 'raider' ? 3.2 : 2.1,
+        life: 0.36,
+        maxLife: 0.36,
+      });
+    }
     return false;
   }
 
@@ -1315,6 +1379,25 @@ export class GameEngine {
       });
     } else {
       if (attacker.playerId === 0) sound.playSword();
+      // Dynamic physical lunge toward target + curved steel/energy slash arc!
+      const dx = target.x - attacker.x;
+      const dy = target.y - attacker.y;
+      const d = Math.hypot(dx, dy) || 1;
+      attacker.lungeX = (dx / d) * 0.34;
+      attacker.lungeY = (dy / d) * 0.34;
+      this.particles.push({
+        x: (attacker.x + target.x) * 0.5,
+        y: (attacker.y + target.y) * 0.5,
+        z: 0.7,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        color: attacker.isHero ? '#fde047' : civ.accentColor,
+        size: attacker.isHero ? 26 : 18,
+        life: 0.22,
+        maxLife: 0.22,
+        slashAngle: Math.atan2(dy, dx),
+      });
       this.damageUnit(target, dmg, attacker, !!attacker.ignoreArmor, isCrit);
       if (attacker.stealTvlOnHit) {
         this.players[attacker.playerId].resources.tvl += attacker.stealTvlOnHit;
@@ -1370,6 +1453,14 @@ export class GameEngine {
     const armor = ignoreArmor ? 0 : target.armor + target.buffs.armorAdd;
     const finalDmg = Math.max(2, Math.round(rawDmg - armor * 0.7));
     target.hp -= finalDmg;
+    target.hitFlash = 1.0;
+    if (attacker) {
+      const kdx = target.x - attacker.x;
+      const kdy = target.y - attacker.y;
+      const kd = Math.hypot(kdx, kdy) || 1;
+      target.lungeX += (kdx / kd) * 0.14;
+      target.lungeY += (kdy / kd) * 0.14;
+    }
 
     this.spawnFloatingText(
       target.x,
