@@ -9,7 +9,7 @@ import { GameHUD } from './ui/hud';
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
 const renderer = new IsoRenderer(canvas, minimapCanvas);
-const hud = new GameHUD();
+const hud = new GameHUD(renderer.atlas);
 
 let engine: GameEngine | null = null;
 let lastConfig: GameConfig | null = null;

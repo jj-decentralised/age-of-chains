@@ -2,6 +2,7 @@ import { CAMPAIGN_ARCS } from '../data/campaigns';
 import { CIVILIZATIONS, CIV_LIST } from '../data/civilizations';
 import { AGE_COSTS, AGE_NAMES, BUILDING_STATS, TECH_TREE, UNIT_STATS } from '../data/unitsAndBuildings';
 import { sound } from '../engine/audio';
+import { MuseumArtAtlas } from '../engine/artAtlas';
 import { GameEngine } from '../engine/gameEngine';
 import { BuildingEntity, BuildingKind, CivId, Difficulty, GameConfig, Resources, StoryBeat, UnitEntity, UnitKind } from '../types';
 
@@ -26,13 +27,15 @@ export class GameHUD {
   private selectedSkirmishCiv: CivId = 'ethereum';
   private lastCmdSig = '';
   private lastInspSig = '';
+  private atlas?: MuseumArtAtlas;
 
   public onStartGame?: (cfg: GameConfig) => void;
   public onFocusWorld?: (wx: number, wy: number) => void;
   public onSelectUnit?: (unitId: number) => void;
   public onReturnLobby?: () => void;
 
-  constructor() {
+  constructor(atlas?: MuseumArtAtlas) {
+    this.atlas = atlas;
     this.initStartScreen();
     this.initModals();
   }
@@ -543,10 +546,15 @@ export class GameHUD {
       this.lastInspSig = sig;
 
       const hpPct = Math.max(0, Math.min(100, (u.hp / u.maxHp) * 100));
+      const portraitUrl = this.atlas?.getPortraitDataUrl(u.civId, u.kind, !!u.isHero);
+      const avatarHtml = portraitUrl
+        ? `<img src="${portraitUrl}" alt="${u.name}" style="width:48px;height:48px;border-radius:6px;border:2px solid #d4af37;box-shadow:0 2px 10px rgba(0,0,0,0.65)" />`
+        : `<div class="unit-avatar" style="border-color:${civ.primaryColor}">${u.isHero ? civ.emblem : u.kind === 'unique' ? civ.uniqueUnit.icon : UNIT_STATS[u.kind as Exclude<UnitKind, 'unique' | 'hero'>].icon}</div>`;
+
       container.innerHTML = `
         <div class="unit-card-top">
           <div class="unit-identity">
-            <div class="unit-avatar" style="border-color:${civ.primaryColor}">${u.isHero ? civ.emblem : u.kind === 'unique' ? civ.uniqueUnit.icon : UNIT_STATS[u.kind as Exclude<UnitKind, 'unique' | 'hero'>].icon}</div>
+            ${avatarHtml}
             <div>
               <div class="unit-name-row">
                 <span class="unit-name">${u.isHero ? '★ ' : ''}${u.name}</span>
