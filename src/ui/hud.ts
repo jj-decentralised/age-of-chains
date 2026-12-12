@@ -585,9 +585,9 @@ export class GameHUD {
         btn.disabled = cd > 0;
         btn.title = sk.description;
         btn.innerHTML = `
-          <div>
+          <div style="min-width:0;flex:1">
             <div class="skill-btn-title">${sk.icon} ${sk.name}</div>
-            <div class="skill-btn-desc">${sk.description.slice(0, 56)}${sk.description.length > 56 ? '…' : ''}</div>
+            <div class="skill-btn-desc" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${sk.description}</div>
           </div>
           <span class="skill-cd">${cd > 0 ? `${cd}s` : 'READY'}</span>
         `;

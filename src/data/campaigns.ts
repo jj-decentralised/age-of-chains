@@ -15,7 +15,7 @@ export const CAMPAIGN_ARCS: CampaignArc[] = [
     objectives: [
       { id: 'obj_age2', label: 'Advance to Testnet Age (Age II)', check: { type: 'age', age: 1 } },
       { id: 'obj_castle', label: 'Construct a Mainnet Fortress (Age III)', check: { type: 'building', kind: 'castle', count: 1 } },
-      { id: 'obj_fs', label: 'Reach 4,500 Total Army Fight Score', check: { type: 'fightScore', score: 4500 } },
+      { id: 'obj_fs', label: 'Reach 9,500 Total Army Fight Score', check: { type: 'fightScore', score: 9500 } },
       { id: 'obj_hq', label: 'Destroy the Bitcoin Founder HQ', check: { type: 'destroy_enemy_hq' } },
     ],
     beats: [
@@ -197,7 +197,7 @@ export const CAMPAIGN_ARCS: CampaignArc[] = [
     heroSpotlight: 'Jeff the Market Maker (50x Liquidation Cascade + HLP Vault Shield)',
     startingBonus: { hype: 140, code: 120, tvl: 160, compute: 80 },
     objectives: [
-      { id: 'obj_fs', label: 'Build a 5,000+ Fight Score Strike Force', check: { type: 'fightScore', score: 5000 } },
+      { id: 'obj_fs', label: 'Build an 11,000+ Fight Score Strike Force', check: { type: 'fightScore', score: 11000 } },
       { id: 'obj_kills', label: 'Liquidate 12 Enemy Units', check: { type: 'kills', count: 12 } },
       { id: 'obj_hq', label: 'Destroy ALL Rival Founder HQs', check: { type: 'destroy_enemy_hq' } },
     ],
