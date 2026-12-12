@@ -5,7 +5,11 @@ export type SpriteKey =
   | 'b_castle'
   | 'b_node'
   | 'b_barracks'
+  | 'b_studio'
+  | 'b_auditLab'
+  | 'b_foundry'
   | 'b_tower'
+  | 'b_wonder'
   | 'r_oak'
   | 'r_pine'
   | 'r_tvl'
@@ -16,6 +20,8 @@ export type SpriteKey =
   | 'u_dev'
   | 'u_shill'
   | 'u_raider'
+  | 'u_auditor'
+  | 'u_unique'
   | 'u_hero'
   | 'u_catapult';
 
@@ -24,7 +30,11 @@ const ALL_KEYS: SpriteKey[] = [
   'b_castle',
   'b_node',
   'b_barracks',
+  'b_studio',
+  'b_auditLab',
+  'b_foundry',
   'b_tower',
+  'b_wonder',
   'r_oak',
   'r_pine',
   'r_tvl',
@@ -35,6 +45,8 @@ const ALL_KEYS: SpriteKey[] = [
   'u_dev',
   'u_shill',
   'u_raider',
+  'u_auditor',
+  'u_unique',
   'u_hero',
   'u_catapult',
 ];
@@ -68,17 +80,21 @@ export class SpriteBank {
       case 'hq':
         return this.get('b_hq');
       case 'castle':
-      case 'wonder':
         return this.get('b_castle');
+      case 'wonder':
+        return this.get('b_wonder');
       case 'node':
         return this.get('b_node');
       case 'tower':
         return this.get('b_tower');
       case 'barracks':
-      case 'studio':
-      case 'auditLab':
-      case 'foundry':
         return this.get('b_barracks');
+      case 'studio':
+        return this.get('b_studio');
+      case 'auditLab':
+        return this.get('b_auditLab');
+      case 'foundry':
+        return this.get('b_foundry');
       default:
         return null;
     }
@@ -107,14 +123,14 @@ export class SpriteBank {
         return this.get('u_shill');
       case 'raider':
         return this.get('u_raider');
+      case 'auditor':
+        return this.get('u_auditor');
+      case 'unique':
+        return this.get('u_unique');
       case 'catapult':
         return this.get('u_catapult');
       case 'hero':
         return this.get('u_hero');
-      case 'unique':
-        return this.get('u_knight');
-      case 'auditor':
-        return this.get('u_shill');
     }
   }
 
@@ -124,10 +140,10 @@ export class SpriteBank {
       knight: 'u_knight',
       shill: 'u_shill',
       raider: 'u_raider',
+      auditor: 'u_auditor',
+      unique: 'u_unique',
       catapult: 'u_catapult',
       hero: 'u_hero',
-      unique: 'u_knight',
-      auditor: 'u_shill',
     };
     return `./sprites/${map[kind]}.png`;
   }
